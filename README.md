@@ -1,18 +1,52 @@
 # RizzCam
 
-**Android vintage film, CCD digicam, and retro video camera app.**
+**Minimalist Android vintage film, CCD digicam, instant, and retro video camera app — with the TwinFrame dual-aspect (`4:3 → 16:9 + 9:16`) engine built in as an integrated module.**
 
-RizzCam is a native Android camera app built with Kotlin and Jetpack Compose, designed for nostalgic film photography, CCD digicam aesthetics, and retro video capture. Its integrated **TwinFrame** dual-aspect module lets you shoot once in `4:3` and automatically output both **16:9 landscape** and **9:16 portrait** photos and videos.
+![Release](https://img.shields.io/badge/release-v1.0.0--mvp-1C1C1E?style=flat-square&labelColor=121212)
+![Platform](https://img.shields.io/badge/Android-8.0%2B%20%2F%20API%2026-1C1C1E?style=flat-square&labelColor=121212)
+![Kotlin](https://img.shields.io/badge/Kotlin-Compose-1C1C1E?style=flat-square&labelColor=121212)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-1C1C1E?style=flat-square&labelColor=121212)
+![CameraX](https://img.shields.io/badge/CameraX-1.7.0-1C1C1E?style=flat-square&labelColor=121212)
+
+---
+
+## Download / Latest Release
+
+Download the latest APK directly from GitHub Releases:
+
+- **Latest Release:** [github.com/devanshubrahmbhatt896-ops/RizzCam/releases/latest](https://github.com/devanshubrahmbhatt896-ops/RizzCam/releases/latest)
+- **File:** `RizzCam-v1.0.0-mvp.apk`
+
+**Sideloading instructions:**
+1. Download `RizzCam-v1.0.0-mvp.apk` on your Android device (Android 8.0 / API 26 or newer).
+2. Open the APK from your Downloads or file manager.
+3. If prompted, enable **Install unknown apps** for that app and confirm the installation.
+
+---
+
+## Cameras & Modes
+
+| Category | Profile | Aspect | Media | Description |
+| :--- | :--- | :---: | :---: | :--- |
+| **35mm Film** | `RC 35` | `3:2` | Photo | Classic daily warm-neutral film with soft highlight roll-off and fine grain |
+| **35mm Film** | `FXN Daily` | `3:2` | Photo | Crisp daylight / cafe tones with subtle cool-green shadows |
+| **35mm Film** | `F-1600` | `4:3` | Photo | High-ISO night film with lifted blacks, organic grain, and warm halation |
+| **Digital CCD** | `CCD 02` | `4:3` | Photo | Y2K compact digicam look with punchy contrast and cool shadows |
+| **Instant** | `Pola-S` | `1:1` | Photo | Warm faded instant film framed inside a classic white Polaroid-style border |
+| **Retro Video** | `8mm Film` | `4:3` | Video | Media3 `GlEffect` shader with warm grade, grain, vignette, and gentle flicker (HEVC/H.264 + AAC) |
+| **Retro Video** | `VHS / DCR` | `4:3` | Video | Media3 `GlEffect` shader with RGB chromatic shift, CRT scanlines, and video noise (HEVC/H.264 + AAC) |
+| **Modes** | `TwinFrame Dual` | `4:3` | Both | Captures one `4:3` master and exports simultaneous `16:9` landscape & `9:16` portrait outputs |
 
 ---
 
 ## Key Features
 
-- **TwinFrame Dual-Aspect Video (`4:3 → 16:9 + 9:16`):** Integrated CameraX + Media3 Transformer module that captures a single `4:3` master MP4 (preferring hardware HEVC/H.265 with H.264 fallback) and exports even-aligned `16:9` landscape and `9:16` portrait MP4s with high-bitrate CBR/VBR encoding.
-- **TwinFrame Dual-Aspect Photo:** Captures a high-resolution `4:3` JPEG, preserves orientation via EXIF, and saves centered `16:9` and `9:16` JPEGs.
-- **Dynamic Per-Lens Capability Probing:** Queries each lens's real hardware stream sizes, encoder limits, and supported frame-rate ranges (`30 fps` / `60 fps`) so controls only expose valid combinations.
-- **Minimalist Dark UI & Live Crop Guides:** Neutral dark palette (`#121212` background, frosted glass overlays, `#F5F5F7` off-white controls) with a live `Both | 16:9 | 9:16` crop overlay over the 4:3 viewfinder.
-- **Pro Viewfinder Controls:** Tap-to-Focus with animated focus ring, Pinch-to-Zoom with transient zoom badge, and a vertical Exposure Compensation (`EV`) rail with double-tap reset to `0.0 EV`.
+- **Shared Native OpenGL ES 2.0 / GLSL Pipeline:** Real-time viewfinder preview (`FilmGLSurfaceView`) and full-resolution offscreen JPEG processing (`4096×3072`, `ARGB_8888`, 98% JPEG quality via `FilmImageProcessor`) with zero external shader dependencies.
+- **Analog Overlays:** Toggleable amber quartz LED date stamps, procedural edge light leaks (`PorterDuff.Mode.SCREEN`), and classic matte instant photo borders (`AnalogOverlayRenderer`).
+- **Creative Shooting Tools:** Forced Flash (`Off / Auto / On` with front-camera warm-white screen flash), Self-Timer (`3s / 10s`), Double Exposure with live ~35% ghost overlay, Warmth slider (`-0.12` to `+0.12`), Soft Glow / Mist, and **Save Original** toggle.
+- **Non-Destructive Gallery Import:** Edit any existing photo using Android's system Photo Picker (`ActivityResultContracts.PickVisualMedia`) — no broad storage permissions required.
+- **In-App Film Roll Gallery:** Browse RizzCam's own `Pictures/RizzCam` and `Movies/RizzCam` captures with `All | Photos | Videos` filters, swipeable full-screen viewer, video playback, share, and delete confirmation.
+- **TwinFrame Dual-Aspect Engine:** Integrated CameraX + Media3 Transformer module that records a single `4:3` master and exports both `16:9` and `9:16` MP4s (preferring hardware HEVC/H.265 with H.264 fallback).
 
 ---
 
@@ -21,21 +55,17 @@ RizzCam is a native Android camera app built with Kotlin and Jetpack Compose, de
 - **Language & UI:** Kotlin, Jetpack Compose, Material 3
 - **Camera:** AndroidX CameraX `1.7.0` (`camera-core`, `camera-camera2`, `camera-lifecycle`, `camera-video`, `camera-view`)
 - **Video Processing:** AndroidX Media3 `1.11.2` (`media3-transformer`, `media3-effect`, `media3-common`)
-- **Concurrency & Lifecycle:** Kotlin Coroutines, Lifecycle Runtime Compose
+- **Graphics:** Native OpenGL ES 2.0 / EGL14 / GLSL
 - **SDK:** `minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`
 
 ---
 
-## Device Testing & Output Paths
+## Output Paths & Build
 
 - **Tested Device:** Motorola Edge 50 Fusion (`ZA222M5QVL`, Android 16)
-- **Internal Package ID:** `com.twinframe.dualcam` (kept during rebrand for seamless in-place updates)
-- **Videos:** Saved to `Movies/RizzCam` (`RizzCam_16x9_<timestamp>.mp4`, `RizzCam_9x16_<timestamp>.mp4`)
-- **Photos:** Saved to `Pictures/RizzCam` (`RizzCam_16x9_<timestamp>.jpg`, `RizzCam_9x16_<timestamp>.jpg`)
-
----
-
-## Build & Install
+- **Internal Package ID:** `com.twinframe.dualcam`
+- **Photos:** `Pictures/RizzCam`
+- **Videos:** `Movies/RizzCam`
 
 ```powershell
 # Build debug APK
@@ -55,15 +85,41 @@ adb shell am start -n com.twinframe.dualcam/.MainActivity
 ```text
 app/src/main/java/com/twinframe/dualcam/
 ├── MainActivity.kt
-├── camera/
-│   └── CameraManager.kt
-├── media/
-│   └── DualVideoExporter.kt
+├── core/
+│   ├── camera/
+│   │   ├── CameraManager.kt
+│   │   ├── CaptureResampler.kt
+│   │   └── FilmCameraController.kt
+│   ├── media/
+│   │   ├── FilmRollRepository.kt
+│   │   └── RetroVideoExporter.kt
+│   ├── model/
+│   │   ├── CameraProfile.kt
+│   │   └── CameraProfiles.kt
+│   ├── render/
+│   │   ├── AnalogOverlayRenderer.kt
+│   │   ├── FilmGLSurfaceView.kt
+│   │   ├── FilmImageProcessor.kt
+│   │   ├── FilmShaderParams.kt
+│   │   ├── FilmShaders.kt
+│   │   ├── GalleryFilmEditor.kt
+│   │   └── RetroVideoGlEffect.kt
+│   └── ui/
+│       ├── CameraSwitcherSheet.kt
+│       ├── FilmCameraScreen.kt
+│       ├── FilmRollGalleryScreen.kt
+│       ├── FilmToolsSheet.kt
+│       ├── GalleryImportScreen.kt
+│       ├── PermissionGateScreen.kt
+│       └── RizzCamHost.kt
+├── modules/
+│   └── twinframe/
+│       ├── CameraScreen.kt
+│       ├── DualCropOverlay.kt
+│       ├── ExportSheet.kt
+│       └── media/
+│           └── DualVideoExporter.kt
 └── ui/
-    ├── CameraScreen.kt
-    ├── DualCropOverlay.kt
-    ├── ExportSheet.kt
-    ├── PermissionGateScreen.kt
     └── theme/
         ├── Color.kt
         ├── Theme.kt
