@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.camera
+package com.twinframe.dualcam.core.camera
 
 import androidx.camera.video.AudioProcessor
 import androidx.camera.video.AudioProcessor.AudioFormat

@@ -2,7 +2,7 @@ package com.twinframe.dualcam.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-object TwinFrameColors {
+object RizzCamColors {
     val Background = Color(0xFF121212)
     val SurfaceBase = Color(0xFF1C1C1E)
     val SurfaceOverlay75 = SurfaceBase.copy(alpha = 0.72f)

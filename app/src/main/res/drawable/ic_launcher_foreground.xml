@@ -5,20 +5,29 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <group android:pivotX="54" android:pivotY="54" android:rotation="0">
-        <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#F5F5F7"
-            android:strokeWidth="3.2"
-            android:strokeLineCap="round"
-            android:pathData="M36,40.5 H60.5 M74.5,41 Q78,42 78,46.5 V61.5 Q78,67.5 72,67.5 H47.5 M33.5,67 Q30,66 30,61.5 V46.5 Q30,40.5 36,40.5" />
-    </group>
-    <group android:pivotX="54" android:pivotY="54" android:rotation="90">
-        <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#F5F5F7"
-            android:strokeWidth="3.2"
-            android:strokeLineCap="round"
-            android:pathData="M36,40.5 H60.5 M74.5,41 Q78,42 78,46.5 V61.5 Q78,67.5 72,67.5 H47.5 M33.5,67 Q30,66 30,61.5 V46.5 Q30,40.5 36,40.5" />
-    </group>
+    <!-- Minimalist rounded camera body outline (46 x 36, centered at 54,54) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M40,36 H68 A9,9 0 0 1 77,45 V63 A9,9 0 0 1 68,72 H40 A9,9 0 0 1 31,63 V45 A9,9 0 0 1 40,36 Z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#F5F5F7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Centered lens outer ring (r=10) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,44 A10,10 0 1,0 54,64 A10,10 0 1,0 54,44 Z"
+        android:strokeWidth="2.6"
+        android:strokeColor="#F5F5F7" />
+
+    <!-- Subtle inner lens dot (r=3) -->
+    <path
+        android:fillColor="#40F5F5F7"
+        android:pathData="M54,51 A3,3 0 1,0 54,57 A3,3 0 1,0 54,51 Z" />
+
+    <!-- Tiny offset viewfinder accent dot (top-right inside body) -->
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M68,42.5 A1.8,1.8 0 1,0 68,46.1 A1.8,1.8 0 1,0 68,42.5 Z" />
 </vector>

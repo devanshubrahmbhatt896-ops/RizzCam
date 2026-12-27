@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.media
+package com.twinframe.dualcam.modules.twinframe.media
 
 import android.content.ContentValues
 import android.content.Context
@@ -84,13 +84,13 @@ class DualVideoExporter(
 
     /**
      * Sequentially exports [masterFile] to 16:9 landscape and 9:16 portrait MP4s and saves them
-     * to `Movies/TwinFrame`.
+     * to `Movies/RizzCam`.
      */
     fun exportBoth(masterFile: File) {
         exportJob?.cancel()
         val timestamp = System.currentTimeMillis()
-        val landscapeName = "TwinFrame_16x9_$timestamp.mp4"
-        val portraitName = "TwinFrame_9x16_$timestamp.mp4"
+        val landscapeName = "RizzCam_16x9_$timestamp.mp4"
+        val portraitName = "RizzCam_9x16_$timestamp.mp4"
         _exportState.value = ExportState.Exporting(LABEL_LANDSCAPE, 0, 1)
 
         exportJob = scope.launch {
@@ -174,7 +174,7 @@ class DualVideoExporter(
                         throw e
                     }
                 }
-                Log.i(TAG, "Published both outputs to Movies/TwinFrame")
+                Log.i(TAG, "Published both outputs to Movies/RizzCam")
                 _exportState.value = ExportState.Success(
                     landscapeUri = landscapeUri,
                     portraitUri = portraitUri,
@@ -514,7 +514,7 @@ class DualVideoExporter(
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/TwinFrame")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/RizzCam")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
         }

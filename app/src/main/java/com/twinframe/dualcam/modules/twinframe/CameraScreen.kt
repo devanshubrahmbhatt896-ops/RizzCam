@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.ui
+package com.twinframe.dualcam.modules.twinframe
 
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
@@ -75,12 +75,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.twinframe.dualcam.camera.CameraManager
-import com.twinframe.dualcam.camera.CaptureMode
-import com.twinframe.dualcam.camera.QualityCapability
-import com.twinframe.dualcam.camera.VideoFps
-import com.twinframe.dualcam.camera.VideoQuality
-import com.twinframe.dualcam.ui.theme.TwinFrameColors
+import com.twinframe.dualcam.core.camera.CameraManager
+import com.twinframe.dualcam.core.camera.CaptureMode
+import com.twinframe.dualcam.core.camera.QualityCapability
+import com.twinframe.dualcam.core.camera.VideoFps
+import com.twinframe.dualcam.core.camera.VideoQuality
+import com.twinframe.dualcam.ui.theme.RizzCamColors
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -88,17 +88,18 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private val PopoverSurfaceColor = Color(0xFF1C1C1E).copy(alpha = 0.92f)
-private val PopoverBorderColor = TwinFrameColors.HairlineBorder
+private val PopoverBorderColor = RizzCamColors.HairlineBorder
 
 /**
  * Main camera screen hosting the 4:3 master preview, dual-crop overlay, quality/FPS controls,
  * and capture bar.
  */
 @Composable
-fun CameraScreen(
+fun TwinFrameCameraScreen(
     modifier: Modifier = Modifier,
     isExporting: Boolean = false,
     onVideoFinalized: (File) -> Unit = {},
+    onOpenCameraSwitcher: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -207,7 +208,7 @@ fun CameraScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(TwinFrameColors.Background)
+            .background(RizzCamColors.Background)
             .safeDrawingPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -257,7 +258,7 @@ fun CameraScreen(
                         .fillMaxWidth()
                         .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(24.dp))
-                        .border(1.dp, TwinFrameColors.HairlineBorder, RoundedCornerShape(24.dp))
+                        .border(1.dp, RizzCamColors.HairlineBorder, RoundedCornerShape(24.dp))
                         .pointerInput(previewView) {
                             detectTapGestures { offset ->
                                 cameraManager.focusAtPoint(previewView, offset.x, offset.y)
@@ -314,7 +315,7 @@ fun CameraScreen(
                                     }
                                     .border(
                                         width = 1.dp,
-                                        color = TwinFrameColors.PrimaryText.copy(alpha = 0.90f),
+                                        color = RizzCamColors.PrimaryText.copy(alpha = 0.90f),
                                         shape = RoundedCornerShape(8.dp),
                                     ),
                             )
@@ -331,8 +332,8 @@ fun CameraScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = TwinFrameColors.SurfaceOverlay85,
-                            border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                            color = RizzCamColors.SurfaceOverlay85,
+                            border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
                         ) {
                             Text(
                                 text = zoomLabel,
@@ -340,7 +341,7 @@ fun CameraScreen(
                                     fontSize = 12.sp,
                                     fontFeatureSettings = "tnum",
                                 ),
-                                color = TwinFrameColors.PrimaryText,
+                                color = RizzCamColors.PrimaryText,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
@@ -379,13 +380,13 @@ fun CameraScreen(
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = if (zoomBadgeVisible) 52.dp else 14.dp, start = 12.dp, end = 12.dp),
                             shape = RoundedCornerShape(12.dp),
-                            color = TwinFrameColors.SurfaceOverlay85,
-                            border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                            color = RizzCamColors.SurfaceOverlay85,
+                            border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
                         ) {
                             Text(
                                 text = cameraError.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TwinFrameColors.PrimaryText,
+                                color = RizzCamColors.PrimaryText,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
@@ -402,12 +403,12 @@ fun CameraScreen(
                         Surface(
                             shape = CircleShape,
                             color = Color(0xFF1C1C1E).copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                            border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
                         ) {
                             Text(
                                 text = photoConfirmationText.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TwinFrameColors.PrimaryText,
+                                color = RizzCamColors.PrimaryText,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             )
                         }
@@ -441,7 +442,7 @@ fun CameraScreen(
                             photoFlashId += 1
                             cameraManager.capturePhoto { _, _, error ->
                                 isCapturingPhoto = false
-                                photoConfirmationText = error ?: "Saved both photos to Pictures/TwinFrame"
+                                photoConfirmationText = error ?: "Saved both photos to Pictures/RizzCam"
                                 photoConfirmationId += 1
                             }
                         }
@@ -496,12 +497,7 @@ fun CameraScreen(
                     shrinkTowards = Alignment.Top,
                 ),
             ) {
-                val canMatch by cameraManager.canMatchFraming.collectAsStateWithLifecycle()
-                val matched by cameraManager.matchFraming.collectAsStateWithLifecycle()
                 QualityFpsPopoverCard(
-                    showFraming = canMatch,
-                    matched = matched,
-                    onMatchChanged = cameraManager::setMatchFraming,
                     selectedQuality = selectedQuality,
                     lensCapabilities = lensCapabilities,
                     supportedQualities = supportedQualities,
@@ -546,11 +542,11 @@ private fun TopCameraBar(
                 color = if (settingsExpanded) {
                     Color.White.copy(alpha = 0.22f)
                 } else {
-                    TwinFrameColors.SurfaceOverlay75
+                    RizzCamColors.SurfaceOverlay75
                 },
                 border = BorderStroke(
                     1.dp,
-                    TwinFrameColors.HairlineBorder,
+                    RizzCamColors.HairlineBorder,
                 ),
             ) {
                 Row(
@@ -564,14 +560,14 @@ private fun TopCameraBar(
                             fontSize = 12.sp,
                             fontFeatureSettings = "tnum",
                         ),
-                        color = TwinFrameColors.PrimaryText.copy(alpha = if (controlsEnabled) 1f else 0.40f),
+                        color = RizzCamColors.PrimaryText.copy(alpha = if (controlsEnabled) 1f else 0.40f),
                         maxLines = 1,
                         softWrap = false,
                     )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "Capture settings",
-                        tint = TwinFrameColors.PrimaryText.copy(alpha = if (controlsEnabled) 0.75f else 0.30f),
+                        tint = RizzCamColors.PrimaryText.copy(alpha = if (controlsEnabled) 0.75f else 0.30f),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -591,10 +587,10 @@ private fun TopCameraBar(
                     .clip(CircleShape)
                     .clickable(enabled = controlsEnabled, role = Role.Switch) { onToggleAudio() },
                 shape = CircleShape,
-                color = TwinFrameColors.SurfaceOverlay75,
+                color = RizzCamColors.SurfaceOverlay75,
                 border = BorderStroke(
                     1.dp,
-                    TwinFrameColors.HairlineBorder,
+                    RizzCamColors.HairlineBorder,
                 ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -602,9 +598,9 @@ private fun TopCameraBar(
                         imageVector = if (hasAudioEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
                         contentDescription = if (hasAudioEnabled) "Mute microphone" else "Unmute microphone",
                         tint = if (hasAudioEnabled) {
-                            TwinFrameColors.PrimaryText.copy(alpha = if (controlsEnabled) 1f else 0.40f)
+                            RizzCamColors.PrimaryText.copy(alpha = if (controlsEnabled) 1f else 0.40f)
                         } else {
-                            TwinFrameColors.SecondaryText.copy(alpha = if (controlsEnabled) 1f else 0.40f)
+                            RizzCamColors.SecondaryText.copy(alpha = if (controlsEnabled) 1f else 0.40f)
                         },
                         modifier = Modifier.size(18.dp),
                     )
@@ -616,9 +612,6 @@ private fun TopCameraBar(
 
 @Composable
 private fun QualityFpsPopoverCard(
-    showFraming: Boolean,
-    matched: Boolean,
-    onMatchChanged: (Boolean) -> Unit,
     selectedQuality: VideoQuality,
     lensCapabilities: List<QualityCapability>,
     supportedQualities: List<VideoQuality>,
@@ -666,7 +659,7 @@ private fun QualityFpsPopoverCard(
                     Text(
                         text = "Resolution",
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                        color = TwinFrameColors.PrimaryText,
+                        color = RizzCamColors.PrimaryText,
                     )
                     if (resolvedResLabel.isNotEmpty()) {
                         Text(
@@ -674,7 +667,7 @@ private fun QualityFpsPopoverCard(
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFeatureSettings = "tnum",
                             ),
-                            color = TwinFrameColors.SecondaryText,
+                            color = RizzCamColors.SecondaryText,
                         )
                     }
                 }
@@ -698,7 +691,7 @@ private fun QualityFpsPopoverCard(
                 Text(
                     text = "Frame Rate",
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                    color = TwinFrameColors.PrimaryText,
+                    color = RizzCamColors.PrimaryText,
                 )
 
                 Row(
@@ -715,16 +708,6 @@ private fun QualityFpsPopoverCard(
                     }
                 }
             }
-            if (showFraming) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("30 fps framing", style = MaterialTheme.typography.labelLarge,
-                        color = TwinFrameColors.PrimaryText)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PopoverChip("Match 60 fps", matched, { onMatchChanged(true) }, Modifier.weight(1f))
-                        PopoverChip("Full width", !matched, { onMatchChanged(false) }, Modifier.weight(1f))
-                    }
-                }
-            }
         }
     }
 }
@@ -737,12 +720,12 @@ private fun PopoverChip(
     modifier: Modifier = Modifier,
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (selected) TwinFrameColors.PrimaryText else Color.White.copy(alpha = 0.10f),
+        targetValue = if (selected) RizzCamColors.PrimaryText else Color.White.copy(alpha = 0.10f),
         animationSpec = tween(durationMillis = 160),
         label = "chipBg",
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) TwinFrameColors.Background else TwinFrameColors.PrimaryText,
+        targetValue = if (selected) RizzCamColors.Background else RizzCamColors.PrimaryText,
         animationSpec = tween(durationMillis = 160),
         label = "chipText",
     )
@@ -777,8 +760,8 @@ private fun OverlayModePillSelector(
     Surface(
         modifier = modifier.height(36.dp),
         shape = CircleShape,
-        color = TwinFrameColors.SurfaceOverlay75,
-        border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+        color = RizzCamColors.SurfaceOverlay75,
+        border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
     ) {
         Row(
             modifier = Modifier.padding(3.dp),
@@ -788,12 +771,12 @@ private fun OverlayModePillSelector(
             OverlayMode.entries.forEach { mode ->
                 val selected = mode == selectedMode
                 val bgColor by animateColorAsState(
-                    targetValue = if (selected) TwinFrameColors.PrimaryText else Color.Transparent,
+                    targetValue = if (selected) RizzCamColors.PrimaryText else Color.Transparent,
                     animationSpec = tween(durationMillis = 180),
                     label = "pillBg",
                 )
                 val textColor by animateColorAsState(
-                    targetValue = if (selected) TwinFrameColors.Background else TwinFrameColors.PrimaryText.copy(alpha = 0.85f),
+                    targetValue = if (selected) RizzCamColors.Background else RizzCamColors.PrimaryText.copy(alpha = 0.85f),
                     animationSpec = tween(durationMillis = 180),
                     label = "pillText",
                 )
@@ -833,7 +816,7 @@ private fun CaptureModeSwitcher(
         CaptureMode.entries.forEach { mode ->
             val selected = mode == captureMode
             val textColor by animateColorAsState(
-                targetValue = if (selected) TwinFrameColors.PrimaryText else TwinFrameColors.SecondaryText,
+                targetValue = if (selected) RizzCamColors.PrimaryText else RizzCamColors.SecondaryText,
                 animationSpec = tween(durationMillis = 160),
                 label = "captureModeText",
             )
@@ -859,7 +842,7 @@ private fun CaptureModeSwitcher(
                         .size(4.dp)
                         .clip(CircleShape)
                         .background(
-                            if (selected) TwinFrameColors.PrimaryText else Color.Transparent,
+                            if (selected) RizzCamColors.PrimaryText else Color.Transparent,
                         ),
                 )
             }
@@ -881,8 +864,8 @@ private fun BottomControlBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        color = TwinFrameColors.SurfaceOverlay75,
-        border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+        color = RizzCamColors.SurfaceOverlay75,
+        border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
     ) {
         Row(
             modifier = Modifier
@@ -922,17 +905,17 @@ private fun BottomControlBar(
                         .clip(CircleShape)
                         .clickable(enabled = flipEnabled, role = Role.Button) { turns++; onFlipCamera() },
                     shape = CircleShape,
-                    color = TwinFrameColors.SurfaceOverlay75,
+                    color = RizzCamColors.SurfaceOverlay75,
                     border = BorderStroke(
                         1.dp,
-                        TwinFrameColors.HairlineBorder,
+                        RizzCamColors.HairlineBorder,
                     ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Cameraswitch,
                             contentDescription = "Flip Camera",
-                            tint = TwinFrameColors.PrimaryText.copy(alpha = if (flipEnabled) 1f else 0.35f),
+                            tint = RizzCamColors.PrimaryText.copy(alpha = if (flipEnabled) 1f else 0.35f),
                             modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = flipAngle },
                         )
                     }
@@ -963,12 +946,12 @@ private fun RecordingTimer(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(TwinFrameColors.RecordingRed),
+                    .background(RizzCamColors.RecordingRed),
             )
         }
         Text(
             text = formatted,
-            color = if (isRecording) TwinFrameColors.PrimaryText else TwinFrameColors.SecondaryText,
+            color = if (isRecording) RizzCamColors.PrimaryText else RizzCamColors.SecondaryText,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             fontFamily = FontFamily.Monospace,
@@ -1004,7 +987,7 @@ private fun ShutterButton(
         label = "shutterInnerCorner",
     )
     val innerColor by animateColorAsState(
-        targetValue = if (showRecordingSquare) TwinFrameColors.RecordingRed else TwinFrameColors.PrimaryText,
+        targetValue = if (showRecordingSquare) RizzCamColors.RecordingRed else RizzCamColors.PrimaryText,
         animationSpec = tween(durationMillis = 200),
         label = "shutterInnerColor",
     )
@@ -1023,7 +1006,7 @@ private fun ShutterButton(
             .clip(CircleShape)
             .border(
                 width = 1.5.dp,
-                color = TwinFrameColors.PrimaryText.copy(alpha = if (enabled) 0.85f else 0.30f),
+                color = RizzCamColors.PrimaryText.copy(alpha = if (enabled) 0.85f else 0.30f),
                 shape = CircleShape,
             )
             .clickable(
@@ -1098,7 +1081,7 @@ private fun ExposureControlRail(
             Surface(
                 shape = CircleShape,
                 color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, TwinFrameColors.SecondaryText.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, RizzCamColors.SecondaryText.copy(alpha = 0.45f)),
                 modifier = Modifier.pointerInput(Unit) {
                     detectTapGestures(onDoubleTap = { currentOnDoubleTapReset() })
                 },
@@ -1109,7 +1092,7 @@ private fun ExposureControlRail(
                         fontSize = 11.sp,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = TwinFrameColors.PrimaryText,
+                    color = RizzCamColors.PrimaryText,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                 )
             }
@@ -1144,7 +1127,7 @@ private fun ExposureControlRail(
                     .padding(vertical = thumbSize / 2)
                     .width(1.dp)
                     .fillMaxSize()
-                    .background(TwinFrameColors.SecondaryText.copy(alpha = 0.55f)),
+                    .background(RizzCamColors.SecondaryText.copy(alpha = 0.55f)),
             )
 
             // Center 0 EV tick
@@ -1156,7 +1139,7 @@ private fun ExposureControlRail(
                         .offset { IntOffset(0, zeroY) }
                         .width(6.dp)
                         .height(1.dp)
-                        .background(TwinFrameColors.SecondaryText.copy(alpha = 0.70f)),
+                        .background(RizzCamColors.SecondaryText.copy(alpha = 0.70f)),
                 )
             }
 
@@ -1167,13 +1150,13 @@ private fun ExposureControlRail(
                     .size(thumbSize),
                 shape = CircleShape,
                 color = Color(0xFF1C1C1E).copy(alpha = 0.80f),
-                border = BorderStroke(1.dp, TwinFrameColors.SecondaryText.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, RizzCamColors.SecondaryText.copy(alpha = 0.45f)),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.WbSunny,
                         contentDescription = "Exposure compensation",
-                        tint = TwinFrameColors.PrimaryText,
+                        tint = RizzCamColors.PrimaryText,
                         modifier = Modifier.size(14.dp),
                     )
                 }

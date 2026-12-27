@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.ui
+package com.twinframe.dualcam.modules.twinframe
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.twinframe.dualcam.ui.theme.TwinFrameColors
+import com.twinframe.dualcam.ui.theme.RizzCamColors
 
 enum class OverlayMode(val label: String) {
     BOTH("Both"),
@@ -37,11 +37,11 @@ fun DualCropOverlay(
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
-    val borderColor = TwinFrameColors.PrimaryText.copy(alpha = 0.80f)
-    val tickColor = TwinFrameColors.PrimaryText.copy(alpha = 0.90f)
+    val borderColor = RizzCamColors.PrimaryText.copy(alpha = 0.80f)
+    val tickColor = RizzCamColors.PrimaryText.copy(alpha = 0.90f)
     val scrimColor = Color.Black.copy(alpha = 0.28f)
     val labelStyle = TextStyle(
-        color = TwinFrameColors.PrimaryText.copy(alpha = 0.85f),
+        color = RizzCamColors.PrimaryText.copy(alpha = 0.85f),
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,

@@ -1,17 +1,17 @@
-# TwinFrame
+# RizzCam
 
-**Shoot once in 4:3, get both 16:9 landscape and 9:16 portrait simultaneously.**
+**Android vintage film, CCD digicam, and retro video camera app.**
 
-TwinFrame is a native Android camera app built with Kotlin and Jetpack Compose. Instead of recording two separate takes or awkwardly cropping a 16:9 or 9:16 stream, TwinFrame captures a single high-resolution 4:3 master frame from the sensor and automatically produces both **16:9 landscape** and **9:16 portrait** outputs.
+RizzCam is a native Android camera app built with Kotlin and Jetpack Compose, designed for nostalgic film photography, CCD digicam aesthetics, and retro video capture. Its integrated **TwinFrame** dual-aspect module lets you shoot once in `4:3` and automatically output both **16:9 landscape** and **9:16 portrait** photos and videos.
 
 ---
 
 ## Key Features
 
-- **Simultaneous Dual-Aspect Video:** Captures a `4:3` master MP4 via CameraX and sequentially exports even-aligned `16:9` landscape and `9:16` portrait MP4s via AndroidX Media3 Transformer with high-bitrate CBR encoding (and automatic VBR fallback).
-- **Simultaneous Dual-Aspect Photo:** Captures a high-resolution `4:3` JPEG, corrects EXIF orientation, and saves centered `16:9` and `9:16` JPEGs at 95% quality.
-- **Dynamic Per-Lens Capability Probing:** Queries each lens's real hardware stream sizes, encoder limits, and supported frame-rate ranges (`30 fps` / `60 fps`) so the `Quality` & `FPS` popover only offers valid combinations.
-- **Minimalist Dark UI & Live Crop Guides:** Apple iOS-inspired neutral dark palette (`#121212` background, frosted glass overlays, `#F5F5F7` off-white controls) with a live `Both | 16:9 | 9:16` crop overlay over the 4:3 viewfinder.
+- **TwinFrame Dual-Aspect Video (`4:3 → 16:9 + 9:16`):** Integrated CameraX + Media3 Transformer module that captures a single `4:3` master MP4 (preferring hardware HEVC/H.265 with H.264 fallback) and exports even-aligned `16:9` landscape and `9:16` portrait MP4s with high-bitrate CBR/VBR encoding.
+- **TwinFrame Dual-Aspect Photo:** Captures a high-resolution `4:3` JPEG, preserves orientation via EXIF, and saves centered `16:9` and `9:16` JPEGs.
+- **Dynamic Per-Lens Capability Probing:** Queries each lens's real hardware stream sizes, encoder limits, and supported frame-rate ranges (`30 fps` / `60 fps`) so controls only expose valid combinations.
+- **Minimalist Dark UI & Live Crop Guides:** Neutral dark palette (`#121212` background, frosted glass overlays, `#F5F5F7` off-white controls) with a live `Both | 16:9 | 9:16` crop overlay over the 4:3 viewfinder.
 - **Pro Viewfinder Controls:** Tap-to-Focus with animated focus ring, Pinch-to-Zoom with transient zoom badge, and a vertical Exposure Compensation (`EV`) rail with double-tap reset to `0.0 EV`.
 
 ---
@@ -28,9 +28,10 @@ TwinFrame is a native Android camera app built with Kotlin and Jetpack Compose. 
 
 ## Device Testing & Output Paths
 
-- **Tested Device:** Motorola Edge 50 Fusion (Android 16)
-- **Videos:** Saved to `Movies/TwinFrame` (`TwinFrame_16x9_<timestamp>.mp4`, `TwinFrame_9x16_<timestamp>.mp4`)
-- **Photos:** Saved to `Pictures/TwinFrame` (`TwinFrame_16x9_<timestamp>.jpg`, `TwinFrame_9x16_<timestamp>.jpg`)
+- **Tested Device:** Motorola Edge 50 Fusion (`ZA222M5QVL`, Android 16)
+- **Internal Package ID:** `com.twinframe.dualcam` (kept during rebrand for seamless in-place updates)
+- **Videos:** Saved to `Movies/RizzCam` (`RizzCam_16x9_<timestamp>.mp4`, `RizzCam_9x16_<timestamp>.mp4`)
+- **Photos:** Saved to `Pictures/RizzCam` (`RizzCam_16x9_<timestamp>.jpg`, `RizzCam_9x16_<timestamp>.jpg`)
 
 ---
 
@@ -43,7 +44,7 @@ TwinFrame is a native Android camera app built with Kotlin and Jetpack Compose. 
 # Install onto connected Android device
 .\gradlew.bat installDebug
 
-# Launch TwinFrame
+# Launch RizzCam
 adb shell am start -n com.twinframe.dualcam/.MainActivity
 ```
 

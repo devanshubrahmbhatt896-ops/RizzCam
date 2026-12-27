@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.ui
+package com.twinframe.dualcam.core.ui
 
 import android.Manifest
 import android.app.Activity
@@ -46,7 +46,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.twinframe.dualcam.ui.theme.TwinFrameColors
+import com.twinframe.dualcam.ui.theme.RizzCamColors
 
 private val REQUIRED_PERMISSIONS = arrayOf(
     Manifest.permission.CAMERA,
@@ -103,15 +103,15 @@ fun PermissionGateScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(TwinFrameColors.Background)
+            .background(RizzCamColors.Background)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             modifier = Modifier.widthIn(max = 360.dp),
             shape = RoundedCornerShape(24.dp),
-            color = TwinFrameColors.SurfaceOverlay85,
-            border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+            color = RizzCamColors.SurfaceOverlay85,
+            border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
@@ -121,14 +121,14 @@ fun PermissionGateScreen(
                 Surface(
                     modifier = Modifier.size(52.dp),
                     shape = CircleShape,
-                    color = TwinFrameColors.Background,
-                    border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                    color = RizzCamColors.Background,
+                    border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.Videocam,
                             contentDescription = null,
-                            tint = TwinFrameColors.PrimaryText,
+                            tint = RizzCamColors.PrimaryText,
                             modifier = Modifier.size(24.dp),
                         )
                     }
@@ -139,16 +139,16 @@ fun PermissionGateScreen(
                 Text(
                     text = "Camera & Microphone Access",
                     style = MaterialTheme.typography.titleLarge,
-                    color = TwinFrameColors.PrimaryText,
+                    color = RizzCamColors.PrimaryText,
                     textAlign = TextAlign.Center,
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "TwinFrame needs your camera and microphone to capture a 4:3 master video with audio for simultaneous 16:9 and 9:16 exports.",
+                    text = "RizzCam needs your camera and microphone to capture a 4:3 master video with audio for simultaneous 16:9 and 9:16 exports.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TwinFrameColors.SecondaryText,
+                    color = RizzCamColors.SecondaryText,
                     textAlign = TextAlign.Center,
                 )
 
@@ -162,8 +162,8 @@ fun PermissionGateScreen(
                             .height(48.dp),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TwinFrameColors.PrimaryText,
-                            contentColor = TwinFrameColors.Background,
+                            containerColor = RizzCamColors.PrimaryText,
+                            contentColor = RizzCamColors.Background,
                         ),
                     ) {
                         Text(
@@ -179,8 +179,8 @@ fun PermissionGateScreen(
                             .height(48.dp),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TwinFrameColors.PrimaryText,
-                            contentColor = TwinFrameColors.Background,
+                            containerColor = RizzCamColors.PrimaryText,
+                            contentColor = RizzCamColors.Background,
                         ),
                     ) {
                         Text(

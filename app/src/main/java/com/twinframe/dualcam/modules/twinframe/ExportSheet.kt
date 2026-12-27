@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.ui
+package com.twinframe.dualcam.modules.twinframe
 
 import android.content.Context
 import android.content.Intent
@@ -43,8 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.twinframe.dualcam.media.ExportState
-import com.twinframe.dualcam.ui.theme.TwinFrameColors
+import com.twinframe.dualcam.modules.twinframe.media.ExportState
+import com.twinframe.dualcam.ui.theme.RizzCamColors
 import java.io.File
 
 private val SheetSurfaceColor = Color(0xFF1C1C1E)
@@ -80,7 +80,7 @@ fun ExportSheet(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = SheetSurfaceColor,
-        contentColor = TwinFrameColors.PrimaryText,
+        contentColor = RizzCamColors.PrimaryText,
         dragHandle = null,
         properties = ModalBottomSheetProperties(
             shouldDismissOnBackPress = !isExporting,
@@ -123,14 +123,14 @@ private fun ExportingContent(
             Text(
                 text = "Step ${state.stepIndex} of ${state.totalSteps}",
                 style = MaterialTheme.typography.labelSmall,
-                color = TwinFrameColors.SecondaryText,
+                color = RizzCamColors.SecondaryText,
             )
             Text(
                 text = "${state.progressPercent}%",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFeatureSettings = "tnum",
                 ),
-                color = TwinFrameColors.SecondaryText,
+                color = RizzCamColors.SecondaryText,
             )
         }
 
@@ -139,7 +139,7 @@ private fun ExportingContent(
         Text(
             text = state.currentLabel,
             style = MaterialTheme.typography.titleMedium,
-            color = TwinFrameColors.PrimaryText,
+            color = RizzCamColors.PrimaryText,
         )
 
         Spacer(modifier = Modifier.height(18.dp))
@@ -150,8 +150,8 @@ private fun ExportingContent(
                 .fillMaxWidth()
                 .height(3.dp)
                 .clip(CircleShape),
-            color = TwinFrameColors.PrimaryText,
-            trackColor = TwinFrameColors.HairlineBorder,
+            color = RizzCamColors.PrimaryText,
+            trackColor = RizzCamColors.HairlineBorder,
             strokeCap = StrokeCap.Round,
             drawStopIndicator = {},
         )
@@ -166,7 +166,7 @@ private fun ExportingContent(
                 Text(
                     text = "Cancel",
                     style = MaterialTheme.typography.labelLarge,
-                    color = TwinFrameColors.SecondaryText,
+                    color = RizzCamColors.SecondaryText,
                 )
             }
         }
@@ -192,14 +192,14 @@ private fun SuccessContent(
             Surface(
                 modifier = Modifier.size(36.dp),
                 shape = CircleShape,
-                color = TwinFrameColors.Background,
-                border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                color = RizzCamColors.Background,
+                border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = TwinFrameColors.PrimaryText,
+                        tint = RizzCamColors.PrimaryText,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -208,12 +208,12 @@ private fun SuccessContent(
                 Text(
                     text = "Both videos saved",
                     style = MaterialTheme.typography.titleMedium,
-                    color = TwinFrameColors.PrimaryText,
+                    color = RizzCamColors.PrimaryText,
                 )
                 Text(
-                    text = "Saved to Movies/TwinFrame",
+                    text = "Saved to Movies/RizzCam",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TwinFrameColors.SecondaryText,
+                    color = RizzCamColors.SecondaryText,
                 )
             }
         }
@@ -241,8 +241,8 @@ private fun SuccessContent(
                 .height(48.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = TwinFrameColors.PrimaryText,
-                contentColor = TwinFrameColors.Background,
+                containerColor = RizzCamColors.PrimaryText,
+                contentColor = RizzCamColors.Background,
             ),
         ) {
             Text(
@@ -261,8 +261,8 @@ private fun ExportOutputRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = TwinFrameColors.Background.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+        color = RizzCamColors.Background.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
     ) {
         Row(
             modifier = Modifier
@@ -274,26 +274,26 @@ private fun ExportOutputRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = TwinFrameColors.PrimaryText,
+                color = RizzCamColors.PrimaryText,
             )
             OutlinedButton(
                 onClick = onShare,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier.height(34.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Share,
                     contentDescription = null,
-                    tint = TwinFrameColors.PrimaryText,
+                    tint = RizzCamColors.PrimaryText,
                     modifier = Modifier.size(15.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Share",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TwinFrameColors.PrimaryText,
+                    color = RizzCamColors.PrimaryText,
                 )
             }
         }
@@ -318,13 +318,13 @@ private fun ErrorContent(
             Icon(
                 imageVector = Icons.Rounded.ErrorOutline,
                 contentDescription = null,
-                tint = TwinFrameColors.RecordingRed,
+                tint = RizzCamColors.RecordingRed,
                 modifier = Modifier.size(22.dp),
             )
             Text(
                 text = "Export failed",
                 style = MaterialTheme.typography.titleMedium,
-                color = TwinFrameColors.PrimaryText,
+                color = RizzCamColors.PrimaryText,
             )
         }
 
@@ -333,7 +333,7 @@ private fun ErrorContent(
         Text(
             text = state.message,
             style = MaterialTheme.typography.bodyMedium,
-            color = TwinFrameColors.SecondaryText,
+            color = RizzCamColors.SecondaryText,
         )
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -348,12 +348,12 @@ private fun ErrorContent(
                     .weight(1f)
                     .height(48.dp),
                 shape = CircleShape,
-                border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
+                border = BorderStroke(1.dp, RizzCamColors.HairlineBorder),
             ) {
                 Text(
                     text = "Discard",
                     style = MaterialTheme.typography.labelLarge,
-                    color = TwinFrameColors.SecondaryText,
+                    color = RizzCamColors.SecondaryText,
                 )
             }
 
@@ -364,8 +364,8 @@ private fun ErrorContent(
                     .height(48.dp),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = TwinFrameColors.PrimaryText,
-                    contentColor = TwinFrameColors.Background,
+                    containerColor = RizzCamColors.PrimaryText,
+                    contentColor = RizzCamColors.Background,
                 ),
             ) {
                 Text(

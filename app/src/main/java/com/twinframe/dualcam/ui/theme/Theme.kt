@@ -4,29 +4,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
-private val TwinFrameColorScheme = darkColorScheme(
-    primary = TwinFrameColors.PrimaryText,
-    onPrimary = TwinFrameColors.Background,
-    secondary = TwinFrameColors.SecondaryText,
-    onSecondary = TwinFrameColors.PrimaryText,
-    background = TwinFrameColors.Background,
-    onBackground = TwinFrameColors.PrimaryText,
-    surface = TwinFrameColors.SurfaceBase,
-    onSurface = TwinFrameColors.PrimaryText,
-    surfaceVariant = TwinFrameColors.SurfaceOverlay85,
-    onSurfaceVariant = TwinFrameColors.SecondaryText,
-    outline = TwinFrameColors.HairlineBorder,
-    error = TwinFrameColors.RecordingRed,
-    onError = TwinFrameColors.PrimaryText,
+private val RizzCamColorScheme = darkColorScheme(
+    primary = RizzCamColors.PrimaryText,
+    onPrimary = RizzCamColors.Background,
+    secondary = RizzCamColors.SecondaryText,
+    onSecondary = RizzCamColors.PrimaryText,
+    background = RizzCamColors.Background,
+    onBackground = RizzCamColors.PrimaryText,
+    surface = RizzCamColors.SurfaceBase,
+    onSurface = RizzCamColors.PrimaryText,
+    surfaceVariant = RizzCamColors.SurfaceOverlay85,
+    onSurfaceVariant = RizzCamColors.SecondaryText,
+    outline = RizzCamColors.HairlineBorder,
+    error = RizzCamColors.RecordingRed,
+    onError = RizzCamColors.PrimaryText,
 )
 
 @Composable
-fun TwinFrameTheme(
+fun RizzCamTheme(
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
-        colorScheme = TwinFrameColorScheme,
-        typography = TwinFrameTypography,
+        colorScheme = RizzCamColorScheme,
+        typography = RizzCamTypography,
         content = content,
     )
 }

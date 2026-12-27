@@ -1,4 +1,4 @@
-package com.twinframe.dualcam.camera
+package com.twinframe.dualcam.core.camera
 
 import android.Manifest
 import android.graphics.SurfaceTexture
@@ -172,22 +172,6 @@ class CameraManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var cameraProvider: ProcessCameraProvider? = null
-    // The Edge 50 Fusion reports the same crop at both rates, but a static scene
-    // measures 1.335x larger at 60 fps. Match that readout before user zoom.
-    private val _matchFraming = MutableStateFlow(true)
-    val matchFraming = _matchFraming.asStateFlow()
-    private val _canMatchFraming = MutableStateFlow(false)
-    val canMatchFraming = _canMatchFraming.asStateFlow()
-    private val framingScale: Float
-        get() = if (_canMatchFraming.value && _matchFraming.value && _selectedFps.value == VideoFps.FPS_30)
-            4f / 3f else 1f
-
-    fun setMatchFraming(enabled: Boolean) {
-        if (!_canMatchFraming.value || _isRecording.value) return
-        _matchFraming.value = enabled
-        setZoomRatio(_zoomRatio.value)
-    }
-
     private val lensZoom = mutableMapOf<Int, Float>()
     private var activeCamera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -401,12 +385,6 @@ class CameraManager(
                     }.build()
                     val camera = provider.bindToLifecycle(owner, selector, session)
                     check(v == null || v.resolutionInfo?.resolution == preset?.size)
-                    _canMatchFraming.value = Build.DEVICE == "cuscoi" &&
-                        _lensFacing.value == CameraSelector.LENS_FACING_BACK &&
-                        v?.resolutionInfo?.resolution == Size(1920, 1440) &&
-                        VideoFps.entries.all { rate ->
-                            probe.presets.firstOrNull { it.quality == preset?.quality && it.fps == rate }?.size == preset?.size
-                        }
                     updateBoundCapture(camera, v, i)
                     val lens = if (_lensFacing.value == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"
                     val exposed = probe.presets.distinctBy { it.quality to it.fps }.map { "(${it.size},${it.fps.fps},${it.mime})" }
@@ -477,8 +455,6 @@ class CameraManager(
             val previous = lastFraming.put(facing to preset.size, preset.fps to actual) ?: return
             if (previous.first == preset.fps) return
             val diagnosis = when {
-                _canMatchFraming.value && _matchFraming.value ->
-                    "Matching native 60 fps readout: userZoom=${_zoomRatio.value} compensation=$framingScale"
                 previous.second.zoom != actual.zoom -> "CameraX zoom changed"
                 previous.second != actual -> "Capture metadata or stream geometry changed; compare FOV entries"
                 actual.eis != 0 || actual.crop == null -> "Insufficient metadata for attribution"
@@ -627,9 +603,8 @@ class CameraManager(
     fun setZoomRatio(targetRatio: Float) {
         val camera = activeCamera ?: return
         val zoomState = camera.cameraInfo.zoomState.value ?: return
-        val scale = framingScale
-        val clamped = targetRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio / scale)
-        camera.cameraControl.setZoomRatio(clamped * scale)
+        val clamped = targetRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        camera.cameraControl.setZoomRatio(clamped)
         lensZoom[_lensFacing.value] = clamped
         _zoomRatio.value = clamped
     }
@@ -719,7 +694,7 @@ class CameraManager(
 
     /**
      * Captures a 4:3 master JPEG, rotates upright via EXIF, crops centered 16:9 and 9:16 JPEGs
-     * at 98% quality, and saves both to `Pictures/TwinFrame`.
+     * at 98% quality, and saves both to `Pictures/RizzCam`.
      */
     fun capturePhoto(
         onSaved: (landscapeUri: Uri?, portraitUri: Uri?, error: String?) -> Unit,
@@ -795,7 +770,7 @@ class CameraManager(
                 val height = unit * y
                 val crop = Bitmap.createBitmap(upright, (w - width) / 2, (h - height) / 2, width, height)
                 return try {
-                    saveJpegToMediaStore(crop, "TwinFrame_${x}x${y}_$timestamp.jpg", exif).also {
+                    saveJpegToMediaStore(crop, "RizzCam_${x}x${y}_$timestamp.jpg", exif).also {
                         Log.i(TAG, "Saved photo master=${w}x$h crop=$x:$y size=${width}x$height quality=98")
                     }
                 } finally {
@@ -849,7 +824,7 @@ class CameraManager(
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TwinFrame")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RizzCam")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
         }

@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TwinFrame"
+rootProject.name = "RizzCam"
 include(":app")
