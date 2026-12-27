@@ -1,0 +1,191 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.twinframe.dualcam"
+4    android:versionCode="1"
+5    android:versionName="1.0" >
+6
+7    <uses-sdk
+7-->INJECTED
+8        android:minSdkVersion="26"
+8-->INJECTED
+9        android:targetSdkVersion="36" />
+9-->INJECTED
+10
+11    <uses-feature
+11-->D:\TwinFrame\app\src\main\AndroidManifest.xml:4:5-6:36
+12        android:name="android.hardware.camera.any"
+12-->D:\TwinFrame\app\src\main\AndroidManifest.xml:5:9-51
+13        android:required="false" />
+13-->D:\TwinFrame\app\src\main\AndroidManifest.xml:6:9-33
+14
+15    <uses-permission android:name="android.permission.CAMERA" />
+15-->D:\TwinFrame\app\src\main\AndroidManifest.xml:8:5-65
+15-->D:\TwinFrame\app\src\main\AndroidManifest.xml:8:22-62
+16    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+16-->D:\TwinFrame\app\src\main\AndroidManifest.xml:9:5-71
+16-->D:\TwinFrame\app\src\main\AndroidManifest.xml:9:22-68
+17    <uses-permission
+17-->D:\TwinFrame\app\src\main\AndroidManifest.xml:10:5-12:38
+18        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+18-->D:\TwinFrame\app\src\main\AndroidManifest.xml:11:9-65
+19        android:maxSdkVersion="28" />
+19-->D:\TwinFrame\app\src\main\AndroidManifest.xml:12:9-35
+20
+21    <permission
+21-->[androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:22:5-24:47
+22        android:name="com.twinframe.dualcam.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+22-->[androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:23:9-81
+23        android:protectionLevel="signature" />
+23-->[androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:24:9-44
+24
+25    <uses-permission android:name="com.twinframe.dualcam.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+25-->[androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:26:5-97
+25-->[androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:26:22-94
+26    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+26-->[androidx.media3:media3-exoplayer:1.11.2] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\cb02f982f41517b1c0f3fe932a57ee21\transformed\media3-exoplayer-1.11.2\AndroidManifest.xml:22:5-79
+26-->[androidx.media3:media3-exoplayer:1.11.2] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\cb02f982f41517b1c0f3fe932a57ee21\transformed\media3-exoplayer-1.11.2\AndroidManifest.xml:22:22-76
+27    <uses-permission android:name="android.permission.WAKE_LOCK" />
+27-->[androidx.media3:media3-exoplayer:1.11.2] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\cb02f982f41517b1c0f3fe932a57ee21\transformed\media3-exoplayer-1.11.2\AndroidManifest.xml:23:5-68
+27-->[androidx.media3:media3-exoplayer:1.11.2] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\cb02f982f41517b1c0f3fe932a57ee21\transformed\media3-exoplayer-1.11.2\AndroidManifest.xml:23:22-65
+28
+29    <application
+29-->D:\TwinFrame\app\src\main\AndroidManifest.xml:14:5-29:19
+30        android:allowBackup="true"
+30-->D:\TwinFrame\app\src\main\AndroidManifest.xml:15:9-35
+31        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+31-->[androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:28:18-86
+32        android:debuggable="true"
+33        android:extractNativeLibs="false"
+33-->INJECTED
+34        android:label="@string/app_name"
+34-->D:\TwinFrame\app\src\main\AndroidManifest.xml:16:9-41
+35        android:supportsRtl="true"
+35-->D:\TwinFrame\app\src\main\AndroidManifest.xml:17:9-35
+36        android:theme="@style/Theme.TwinFrame" >
+36-->D:\TwinFrame\app\src\main\AndroidManifest.xml:18:9-47
+37        <activity
+37-->D:\TwinFrame\app\src\main\AndroidManifest.xml:19:9-28:20
+38            android:name="com.twinframe.dualcam.MainActivity"
+38-->D:\TwinFrame\app\src\main\AndroidManifest.xml:20:13-41
+39            android:exported="true"
+39-->D:\TwinFrame\app\src\main\AndroidManifest.xml:21:13-36
+40            android:screenOrientation="portrait"
+40-->D:\TwinFrame\app\src\main\AndroidManifest.xml:22:13-49
+41            android:theme="@style/Theme.TwinFrame" >
+41-->D:\TwinFrame\app\src\main\AndroidManifest.xml:23:13-51
+42            <intent-filter>
+42-->D:\TwinFrame\app\src\main\AndroidManifest.xml:24:13-27:29
+43                <action android:name="android.intent.action.MAIN" />
+43-->D:\TwinFrame\app\src\main\AndroidManifest.xml:25:17-69
+43-->D:\TwinFrame\app\src\main\AndroidManifest.xml:25:25-66
+44
+45                <category android:name="android.intent.category.LAUNCHER" />
+45-->D:\TwinFrame\app\src\main\AndroidManifest.xml:26:17-77
+45-->D:\TwinFrame\app\src\main\AndroidManifest.xml:26:27-74
+46            </intent-filter>
+47        </activity>
+48
+49        <service
+49-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:24:9-33:19
+50            android:name="androidx.camera.core.impl.MetadataHolderService"
+50-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:25:13-75
+51            android:enabled="false"
+51-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:26:13-36
+52            android:exported="false" >
+52-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:27:13-37
+53            <meta-data
+53-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:30:13-32:89
+54                android:name="androidx.camera.core.impl.MetadataHolderService.DEFAULT_CONFIG_PROVIDER"
+54-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:31:17-103
+55                android:value="androidx.camera.camera2.Camera2Config$DefaultProvider" />
+55-->[androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:32:17-86
+56        </service>
+57
+58        <activity
+58-->[androidx.compose.ui:ui-tooling-android:1.10.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\6b9a3f3d6fb2c5859fa3448795f9da48\transformed\ui-tooling\AndroidManifest.xml:23:9-25:39
+59            android:name="androidx.compose.ui.tooling.PreviewActivity"
+59-->[androidx.compose.ui:ui-tooling-android:1.10.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\6b9a3f3d6fb2c5859fa3448795f9da48\transformed\ui-tooling\AndroidManifest.xml:24:13-71
+60            android:exported="true" />
+60-->[androidx.compose.ui:ui-tooling-android:1.10.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\6b9a3f3d6fb2c5859fa3448795f9da48\transformed\ui-tooling\AndroidManifest.xml:25:13-36
+61
+62        <uses-library
+62-->[androidx.window:window:1.5.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\874a2897607123b182e64c31b898f666\transformed\window-1.5.0\AndroidManifest.xml:23:9-25:40
+63            android:name="androidx.window.extensions"
+63-->[androidx.window:window:1.5.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\874a2897607123b182e64c31b898f666\transformed\window-1.5.0\AndroidManifest.xml:24:13-54
+64            android:required="false" />
+64-->[androidx.window:window:1.5.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\874a2897607123b182e64c31b898f666\transformed\window-1.5.0\AndroidManifest.xml:25:13-37
+65        <uses-library
+65-->[androidx.window:window:1.5.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\874a2897607123b182e64c31b898f666\transformed\window-1.5.0\AndroidManifest.xml:26:9-28:40
+66            android:name="androidx.window.sidecar"
+66-->[androidx.window:window:1.5.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\874a2897607123b182e64c31b898f666\transformed\window-1.5.0\AndroidManifest.xml:27:13-51
+67            android:required="false" />
+67-->[androidx.window:window:1.5.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\874a2897607123b182e64c31b898f666\transformed\window-1.5.0\AndroidManifest.xml:28:13-37
+68
+69        <provider
+69-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:24:9-32:20
+70            android:name="androidx.startup.InitializationProvider"
+70-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:25:13-67
+71            android:authorities="com.twinframe.dualcam.androidx-startup"
+71-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:26:13-68
+72            android:exported="false" >
+72-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:27:13-37
+73            <meta-data
+73-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:29:13-31:52
+74                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+74-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:30:17-75
+75                android:value="androidx.startup" />
+75-->[androidx.emoji2:emoji2:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\0fddab313614206053909992efeee588\transformed\emoji2-1.4.0\AndroidManifest.xml:31:17-49
+76            <meta-data
+76-->[androidx.lifecycle:lifecycle-process:2.9.4] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\69fb9dab329e239cb4be0b0287b0c05a\transformed\lifecycle-process-2.9.4\AndroidManifest.xml:29:13-31:52
+77                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+77-->[androidx.lifecycle:lifecycle-process:2.9.4] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\69fb9dab329e239cb4be0b0287b0c05a\transformed\lifecycle-process-2.9.4\AndroidManifest.xml:30:17-78
+78                android:value="androidx.startup" />
+78-->[androidx.lifecycle:lifecycle-process:2.9.4] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\69fb9dab329e239cb4be0b0287b0c05a\transformed\lifecycle-process-2.9.4\AndroidManifest.xml:31:17-49
+79            <meta-data
+79-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:29:13-31:52
+80                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+80-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:30:17-85
+81                android:value="androidx.startup" />
+81-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:31:17-49
+82        </provider>
+83
+84        <receiver
+84-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:34:9-52:20
+85            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+85-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:35:13-76
+86            android:directBootAware="false"
+86-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:36:13-44
+87            android:enabled="true"
+87-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:37:13-35
+88            android:exported="true"
+88-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:38:13-36
+89            android:permission="android.permission.DUMP" >
+89-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:39:13-57
+90            <intent-filter>
+90-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:40:13-42:29
+91                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+91-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:41:17-91
+91-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:41:25-88
+92            </intent-filter>
+93            <intent-filter>
+93-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:43:13-45:29
+94                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+94-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:44:17-85
+94-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:44:25-82
+95            </intent-filter>
+96            <intent-filter>
+96-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:46:13-48:29
+97                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+97-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:47:17-88
+97-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:47:25-85
+98            </intent-filter>
+99            <intent-filter>
+99-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:49:13-51:29
+100                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+100-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:50:17-95
+100-->[androidx.profileinstaller:profileinstaller:1.4.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\e2c8b73b5d22a4dd7799a436e3196b05\transformed\profileinstaller-1.4.0\AndroidManifest.xml:50:25-92
+101            </intent-filter>
+102        </receiver>
+103    </application>
+104
+105</manifest>

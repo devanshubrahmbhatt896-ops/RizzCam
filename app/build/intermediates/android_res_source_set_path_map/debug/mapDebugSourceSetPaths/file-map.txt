@@ -1,0 +1,8 @@
+com.twinframe.dualcam.app-pngs-0 D:\TwinFrame\app\build\generated\res\pngs\debug
+com.twinframe.dualcam.app-updated_navigation_xml-1 D:\TwinFrame\app\build\generated\updated_navigation_xml\debug
+com.twinframe.dualcam.app-packageDebugResources-2 D:\TwinFrame\app\build\intermediates\incremental\debug\packageDebugResources\merged.dir
+com.twinframe.dualcam.app-packageDebugResources-3 D:\TwinFrame\app\build\intermediates\incremental\debug\packageDebugResources\stripped.dir
+com.twinframe.dualcam.app-debug-4 D:\TwinFrame\app\build\intermediates\merged_res\debug\mergeDebugResources
+com.twinframe.dualcam.app-debug-5 D:\TwinFrame\app\src\debug\res
+com.twinframe.dualcam.app-main-6 D:\TwinFrame\app\src\main\res
+gradleHome-0 C:\Users\Devanshu\.gradle

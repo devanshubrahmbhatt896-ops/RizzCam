@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.twinframe.dualcam.app-mergeDebugResources-53:/values-land/values-land.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Devanshu\\.gradle\\caches\\9.6.0\\transforms\\2ad70ad3ae25f743627d75c55b5f20c4\\transformed\\appcompat-1.1.0\\res\\values-land\\values-land.xml",
+                    "from": {
+                        "startLines": "2,3,4",
+                        "startColumns": "4,4,4",
+                        "startOffsets": "55,125,196",
+                        "endColumns": "69,70,67",
+                        "endOffsets": "120,191,259"
+                    }
+                }
+            ]
+        }
+    ]
+}
