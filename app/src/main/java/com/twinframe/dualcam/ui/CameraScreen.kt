@@ -496,7 +496,12 @@ fun CameraScreen(
                     shrinkTowards = Alignment.Top,
                 ),
             ) {
+                val canMatch by cameraManager.canMatchFraming.collectAsStateWithLifecycle()
+                val matched by cameraManager.matchFraming.collectAsStateWithLifecycle()
                 QualityFpsPopoverCard(
+                    showFraming = canMatch,
+                    matched = matched,
+                    onMatchChanged = cameraManager::setMatchFraming,
                     selectedQuality = selectedQuality,
                     lensCapabilities = lensCapabilities,
                     supportedQualities = supportedQualities,
@@ -611,6 +616,9 @@ private fun TopCameraBar(
 
 @Composable
 private fun QualityFpsPopoverCard(
+    showFraming: Boolean,
+    matched: Boolean,
+    onMatchChanged: (Boolean) -> Unit,
     selectedQuality: VideoQuality,
     lensCapabilities: List<QualityCapability>,
     supportedQualities: List<VideoQuality>,
@@ -704,6 +712,16 @@ private fun QualityFpsPopoverCard(
                             onClick = { onFpsSelected(fps) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+            }
+            if (showFraming) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("30 fps framing", style = MaterialTheme.typography.labelLarge,
+                        color = TwinFrameColors.PrimaryText)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PopoverChip("Match 60 fps", matched, { onMatchChanged(true) }, Modifier.weight(1f))
+                        PopoverChip("Full width", !matched, { onMatchChanged(false) }, Modifier.weight(1f))
                     }
                 }
             }

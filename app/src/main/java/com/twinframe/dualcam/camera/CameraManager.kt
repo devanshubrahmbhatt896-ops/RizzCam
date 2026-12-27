@@ -2,6 +2,9 @@ package com.twinframe.dualcam.camera
 
 import android.Manifest
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.CaptureRequest
 import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.camera2.interop.camera2Interop
@@ -67,6 +70,7 @@ import kotlinx.coroutines.withContext
 enum class VideoQuality(val label: String, val quality: Quality) {
     HD_720("720p", Quality.HD),
     FHD_1080("1080p", Quality.QHD),
+    HIGH("High", Quality.QHD),
     UHD_4K("4K", Quality.UHD),
     ;
 
@@ -74,6 +78,7 @@ enum class VideoQuality(val label: String, val quality: Quality) {
         get() = when (this) {
             HD_720 -> 18_000_000
             FHD_1080 -> 36_000_000
+            HIGH -> 50_000_000
             UHD_4K -> 60_000_000
         }
 
@@ -81,7 +86,8 @@ enum class VideoQuality(val label: String, val quality: Quality) {
         get() = when (this) {
             HD_720 -> Size(1280, 960)
             FHD_1080 -> Size(1920, 1440)
-            UHD_4K -> Size(3264, 2448)
+            HIGH -> Size(2880, 2160)
+            UHD_4K -> Size(2880, 2160)
         }
 }
 
@@ -166,6 +172,23 @@ class CameraManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var cameraProvider: ProcessCameraProvider? = null
+    // The Edge 50 Fusion reports the same crop at both rates, but a static scene
+    // measures 1.335x larger at 60 fps. Match that readout before user zoom.
+    private val _matchFraming = MutableStateFlow(true)
+    val matchFraming = _matchFraming.asStateFlow()
+    private val _canMatchFraming = MutableStateFlow(false)
+    val canMatchFraming = _canMatchFraming.asStateFlow()
+    private val framingScale: Float
+        get() = if (_canMatchFraming.value && _matchFraming.value && _selectedFps.value == VideoFps.FPS_30)
+            4f / 3f else 1f
+
+    fun setMatchFraming(enabled: Boolean) {
+        if (!_canMatchFraming.value || _isRecording.value) return
+        _matchFraming.value = enabled
+        setZoomRatio(_zoomRatio.value)
+    }
+
+    private val lensZoom = mutableMapOf<Int, Float>()
     private var activeCamera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var imageCapture: ImageCapture? = null
@@ -277,6 +300,18 @@ class CameraManager(
                 runCatching { it.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
             }
         }
+        val lens = if (c[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_FRONT) "FRONT" else "BACK"
+        for (size in listOf(Size(2880, 2160), Size(2560, 1920))) {
+            val checks = codecs.flatMap { codec ->
+                encoders.keys.filter { it in codec.supportedTypes }.map { mime ->
+                    val caps = runCatching { codec.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
+                    "${codec.name}=$size:${caps?.isSizeSupported(size.width, size.height)} " +
+                        "${size.height}x${size.width}:${caps?.isSizeSupported(size.height, size.width)}"
+                }
+            }
+            Log.i(TAG, "HighRes lens=$lens size=$size recorder=${size in streams.getValue(MediaRecorder::class.java)} " +
+                "texture=${size in streams.getValue(SurfaceTexture::class.java)} codecs=$checks")
+        }
         val qualities = Recorder.getVideoCapabilities(cameraInfo, Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES)
             .getSupportedQualities(DynamicRange.SDR)
         val supported = mutableListOf<String>()
@@ -284,6 +319,7 @@ class CameraManager(
         for (size in streams.values.flatten().distinct().sortedByDescending { it.width }) {
             val quality = when {
                 size.height >= 2160 -> VideoQuality.UHD_4K
+                size.width > 1920 -> VideoQuality.HIGH
                 size.height >= 1080 -> VideoQuality.FHD_1080
                 size.height >= 720 -> VideoQuality.HD_720
                 else -> null
@@ -298,7 +334,8 @@ class CameraManager(
                 if (rates.isEmpty()) continue
                 supported += "$size/$mime"
                 if (quality == null || (quality.quality !in qualities &&
-                        !(quality == VideoQuality.FHD_1080 && Quality.FHD in qualities))) continue
+                        !(quality == VideoQuality.FHD_1080 && Quality.FHD in qualities) &&
+                        !(quality == VideoQuality.HIGH && Quality.UHD in qualities))) continue
                 val duration = streams.filterValues { size in it }.keys.maxOf { map.getOutputMinFrameDuration(it, size) }
                 val session = SessionConfig(listOf(buildPreview(), buildVideoCapture(quality, size, mime)))
                 val ranges = runCatching { cameraInfo.getSupportedFrameRateRanges(session) }
@@ -315,6 +352,8 @@ class CameraManager(
         }
         presets.sortWith(compareByDescending<Preset> { it.quality.ordinal }.thenBy { it.fps.ordinal }
             .thenBy { kotlin.math.abs(it.size.width - it.quality.target4x3Size.width) })
+        val best = presets.filter { it.size.height <= 2176 }.maxByOrNull { it.size.width }
+        Log.i(TAG, "HighRes lens=$lens largestEligible4x3=${best?.size} above1080=${presets.any { it.size.width > 1920 }}")
         val diagnostics = "sensor=${c[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]} " +
             "level=${c[CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL]} raw=$streams AE=${ae.toList()} " +
             "CameraX=$qualities encoder=$supported"
@@ -347,11 +386,27 @@ class CameraManager(
                 val i = image.takeIf { combined || photo }
                 try {
                     val session = SessionConfig.Builder(listOfNotNull(preview, v, i)).apply {
-                        camera2Interop { tune(this, probe.chars, photo) }
+                        // CameraX 1.7 applies request options to both Preview and VideoCapture
+                        // through the shared session. Leave SCALER_CROP_REGION to CameraX zoom.
+                        camera2Interop {
+                            tune(this, probe.chars, photo)
+                            if (v != null && !v.isVideoStabilizationEnabled) {
+                                setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                                setRepeatingCaptureCallback(ContextCompat.getMainExecutor(context),
+                                    fovCallback(preview, v, requireNotNull(preset), probe.chars))
+                            }
+                        }
                         if (v != null) setFrameRateRange(requireNotNull(preset).range)
                     }.build()
                     val camera = provider.bindToLifecycle(owner, selector, session)
                     check(v == null || v.resolutionInfo?.resolution == preset?.size)
+                    _canMatchFraming.value = Build.DEVICE == "cuscoi" &&
+                        _lensFacing.value == CameraSelector.LENS_FACING_BACK &&
+                        v?.resolutionInfo?.resolution == Size(1920, 1440) &&
+                        VideoFps.entries.all { rate ->
+                            probe.presets.firstOrNull { it.quality == preset?.quality && it.fps == rate }?.size == preset?.size
+                        }
                     updateBoundCapture(camera, v, i)
                     val lens = if (_lensFacing.value == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"
                     val exposed = probe.presets.distinctBy { it.quality to it.fps }.map { "(${it.size},${it.fps.fps},${it.mime})" }
@@ -369,6 +424,67 @@ class CameraManager(
                     }
                 }
             }
+        }
+    }
+
+    private data class Framing(
+        val zoom: Float?,
+        val appliedZoom: Float?,
+        val eis: Int?,
+        val distortion: Int?,
+        val crop: android.graphics.Rect?,
+        val focalLength: Float?,
+        val previewSize: Size?,
+        val previewCrop: android.graphics.Rect?,
+        val videoSize: Size?,
+        val videoCrop: android.graphics.Rect?,
+    )
+
+    private val lastFraming = mutableMapOf<Pair<Int, Size>, Pair<VideoFps, Framing>>()
+
+    private fun fovCallback(
+        preview: Preview,
+        video: VideoCapture<Recorder>,
+        preset: Preset,
+        chars: CameraCharacteristics,
+    ) = object : CameraCaptureSession.CaptureCallback() {
+        private var frames = 0
+        private var loggedRecording: Boolean? = null
+
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            if (videoCapture !== video) return
+            val recording = _isRecording.value
+            if (loggedRecording == recording || ++frames < 15) return
+            frames = 0
+            loggedRecording = recording
+            val facing = _lensFacing.value
+            val lens = if (facing == CameraSelector.LENS_FACING_BACK) "BACK" else "FRONT"
+            val actual = Framing(
+                activeCamera?.cameraInfo?.zoomState?.value?.zoomRatio,
+                if (Build.VERSION.SDK_INT >= 30) result[CaptureResult.CONTROL_ZOOM_RATIO] else null,
+                result[CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE],
+                if (Build.VERSION.SDK_INT >= 28) result[CaptureResult.DISTORTION_CORRECTION_MODE] else null,
+                result[CaptureResult.SCALER_CROP_REGION],
+                result[CaptureResult.LENS_FOCAL_LENGTH],
+                preview.resolutionInfo?.resolution, preview.resolutionInfo?.cropRect,
+                video.resolutionInfo?.resolution, video.resolutionInfo?.cropRect,
+            )
+            Log.i(TAG, "FOV lens=$lens fps=${preset.fps.fps} recording=$recording " +
+                "activeArray=${chars[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]} " +
+                "requestEIS=${request[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE]} " +
+                "requestCrop=${request[CaptureRequest.SCALER_CROP_REGION]} " +
+                "ae=${result[CaptureResult.CONTROL_AE_TARGET_FPS_RANGE]} frameNs=${result[CaptureResult.SENSOR_FRAME_DURATION]} $actual")
+            val previous = lastFraming.put(facing to preset.size, preset.fps to actual) ?: return
+            if (previous.first == preset.fps) return
+            val diagnosis = when {
+                _canMatchFraming.value && _matchFraming.value ->
+                    "Matching native 60 fps readout: userZoom=${_zoomRatio.value} compensation=$framingScale"
+                previous.second.zoom != actual.zoom -> "CameraX zoom changed"
+                previous.second != actual -> "Capture metadata or stream geometry changed; compare FOV entries"
+                actual.eis != 0 || actual.crop == null -> "Insufficient metadata for attribution"
+                else -> "Same app framing and EIS off. Any remaining visible jump is consistent with HAL/sensor readout crop, not proven by metadata."
+            }
+            Log.i(TAG, "FOV lens=$lens ${previous.first.fps}->${preset.fps.fps} $diagnosis")
         }
     }
 
@@ -444,7 +560,8 @@ class CameraManager(
         activeCamera = camera
         videoCapture = capture
         imageCapture = photoCapture
-        _zoomRatio.value = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+        val desiredZoom = lensZoom[_lensFacing.value] ?: 1f
+        setZoomRatio(desiredZoom)
 
         val exposureState = camera.cameraInfo.exposureState
         val expSupported = exposureState.isExposureCompensationSupported
@@ -510,8 +627,10 @@ class CameraManager(
     fun setZoomRatio(targetRatio: Float) {
         val camera = activeCamera ?: return
         val zoomState = camera.cameraInfo.zoomState.value ?: return
-        val clamped = targetRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
-        camera.cameraControl.setZoomRatio(clamped)
+        val scale = framingScale
+        val clamped = targetRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio / scale)
+        camera.cameraControl.setZoomRatio(clamped * scale)
+        lensZoom[_lensFacing.value] = clamped
         _zoomRatio.value = clamped
     }
 
