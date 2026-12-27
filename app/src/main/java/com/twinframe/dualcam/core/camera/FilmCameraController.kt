@@ -418,6 +418,7 @@ class FilmCameraController(
         doubleExposureEnabled: Boolean = false,
         dateStampEnabled: Boolean = profile.hasDateStamp,
         lightLeakEnabled: Boolean = false,
+        saveOriginal: Boolean = false,
         dateStampFormat: DateStampFormat = DateStampFormat.YY_MM_DD,
         onSaved: (uri: Uri?, error: String?, isDoubleExpFirstShot: Boolean) -> Unit,
     ) {
@@ -451,6 +452,7 @@ class FilmCameraController(
                                 doubleExposureEnabled = doubleExposureEnabled,
                                 dateStampEnabled = dateStampEnabled,
                                 lightLeakEnabled = lightLeakEnabled,
+                                saveOriginal = saveOriginal,
                                 dateStampFormat = dateStampFormat,
                             )
                         }
@@ -482,6 +484,7 @@ class FilmCameraController(
         doubleExposureEnabled: Boolean,
         dateStampEnabled: Boolean,
         lightLeakEnabled: Boolean,
+        saveOriginal: Boolean,
         dateStampFormat: DateStampFormat,
     ): Triple<Uri?, String?, Boolean> {
         val totalStartNs = System.nanoTime()
@@ -516,6 +519,24 @@ class FilmCameraController(
             if (cropped !== upright) {
                 upright.recycle()
                 upright = null
+            }
+
+            // Optional: save clean ungraded upright JPEG alongside graded capture
+            if (saveOriginal && !(doubleExposureEnabled && doubleExposureFirstFile != null)) {
+                val origFile = File(context.cacheDir, "rizz_orig_$timestamp.jpg")
+                try {
+                    origFile.outputStream().use { out ->
+                        if (cropped.compress(Bitmap.CompressFormat.JPEG, 98, out)) {
+                            copyCoreExif(sourceExif, origFile.absolutePath)
+                            publishTempJpegToMediaStore(origFile, "RizzCam_orig_$timestamp.jpg")
+                            appliedOverlays += "original_saved"
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to save original JPEG", e)
+                } finally {
+                    if (origFile.exists()) origFile.delete()
+                }
             }
 
             val seed = (timestamp % 1000L).toFloat() * 0.17f

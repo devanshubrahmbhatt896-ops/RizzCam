@@ -28,7 +28,16 @@ fun RizzCamHost(
 ) {
     var activeProfile by remember { mutableStateOf(initialProfile) }
     var switcherVisible by remember { mutableStateOf(false) }
+    var galleryVisible by remember { mutableStateOf(false) }
     var importedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+
+    if (galleryVisible) {
+        FilmRollGalleryScreen(
+            onClose = { galleryVisible = false },
+            modifier = modifier,
+        )
+        return
+    }
 
     val currentImportUri = importedPhotoUri
     if (currentImportUri != null) {
@@ -50,6 +59,7 @@ fun RizzCamHost(
         else -> FilmCameraScreen(
             activeProfile = activeProfile,
             onOpenCameraSwitcher = { switcherVisible = true },
+            onOpenGallery = { galleryVisible = true },
             onImportPhoto = { uri -> importedPhotoUri = uri },
             modifier = modifier,
         )

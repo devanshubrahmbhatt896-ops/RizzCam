@@ -58,6 +58,7 @@ fun FilmToolsSheet(
     softGlowEnabled: Boolean,
     dateStampEnabled: Boolean,
     lightLeakEnabled: Boolean,
+    saveOriginalEnabled: Boolean,
     onFlashModeChange: (FlashModeOption) -> Unit,
     onTimerOptionChange: (TimerOption) -> Unit,
     onDoubleExposureChange: (Boolean) -> Unit,
@@ -65,6 +66,7 @@ fun FilmToolsSheet(
     onSoftGlowChange: (Boolean) -> Unit,
     onDateStampChange: (Boolean) -> Unit,
     onLightLeakChange: (Boolean) -> Unit,
+    onSaveOriginalChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -197,6 +199,11 @@ fun FilmToolsSheet(
                         label = "Light Leak",
                         checked = lightLeakEnabled,
                         onCheckedChange = onLightLeakChange,
+                    )
+                    ToggleRow(
+                        label = "Save Original",
+                        checked = saveOriginalEnabled,
+                        onCheckedChange = onSaveOriginalChange,
                     )
                 }
             }

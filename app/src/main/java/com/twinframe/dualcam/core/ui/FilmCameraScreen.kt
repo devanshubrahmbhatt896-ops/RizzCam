@@ -1,5 +1,6 @@
 package com.twinframe.dualcam.core.ui
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -91,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.twinframe.dualcam.core.camera.FilmCameraController
 import com.twinframe.dualcam.core.camera.FlashModeOption
 import com.twinframe.dualcam.core.camera.TimerOption
+import com.twinframe.dualcam.core.media.FilmRollRepository
 import com.twinframe.dualcam.core.media.RetroExportState
 import com.twinframe.dualcam.core.media.RetroVideoExporter
 import com.twinframe.dualcam.core.model.CameraAspectRatio
@@ -118,6 +120,7 @@ private val FrontFlashWarmWhite = Color(0xFFFFF5E8)
 fun FilmCameraScreen(
     activeProfile: CameraProfile,
     onOpenCameraSwitcher: () -> Unit,
+    onOpenGallery: () -> Unit = {},
     onImportPhoto: (Uri) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -172,6 +175,8 @@ fun FilmCameraScreen(
     var softGlowEnabled by remember { mutableStateOf(false) }
     var dateStampEnabled by remember { mutableStateOf(activeProfile.hasDateStamp) }
     var lightLeakEnabled by remember { mutableStateOf(false) }
+    var saveOriginalEnabled by remember { mutableStateOf(false) }
+    var latestThumbnail by remember { mutableStateOf<Bitmap?>(null) }
 
     var countdownValue by remember { mutableStateOf<Int?>(null) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
@@ -203,6 +208,7 @@ fun FilmCameraScreen(
             doubleExposureEnabled = doubleExposureEnabled,
             dateStampEnabled = dateStampEnabled,
             lightLeakEnabled = lightLeakEnabled,
+            saveOriginal = saveOriginalEnabled,
         ) { _, error, isFirstShot ->
             frontFlashOverlayVisible = false
             if (isFirstShot) {
@@ -267,9 +273,14 @@ fun FilmCameraScreen(
 
     LaunchedEffect(confirmationId) {
         if (confirmationId > 0) {
+            latestThumbnail = FilmRollRepository.loadLatestThumbnail(context)
             delay(2_200L)
             confirmationText = null
         }
+    }
+
+    LaunchedEffect(Unit) {
+        latestThumbnail = FilmRollRepository.loadLatestThumbnail(context)
     }
 
     DisposableEffect(controller, glView, lifecycleOwner) {
@@ -562,6 +573,11 @@ fun FilmCameraScreen(
                 isRecording = isRecording,
                 isCapturing = isCapturing || isRetroRendering,
                 isCountingDown = countdownValue != null,
+                latestThumbnail = latestThumbnail,
+                onOpenGallery = {
+                    cancelCountdown()
+                    onOpenGallery()
+                },
                 onOpenSwitcher = {
                     cancelCountdown()
                     onOpenCameraSwitcher()
@@ -641,6 +657,7 @@ fun FilmCameraScreen(
             softGlowEnabled = softGlowEnabled,
             dateStampEnabled = dateStampEnabled,
             lightLeakEnabled = lightLeakEnabled,
+            saveOriginalEnabled = saveOriginalEnabled,
             onFlashModeChange = { controller.setFlashMode(it) },
             onTimerOptionChange = {
                 cancelCountdown()
@@ -654,6 +671,7 @@ fun FilmCameraScreen(
             onSoftGlowChange = { softGlowEnabled = it },
             onDateStampChange = { dateStampEnabled = it },
             onLightLeakChange = { lightLeakEnabled = it },
+            onSaveOriginalChange = { saveOriginalEnabled = it },
             onDismiss = { toolsSheetVisible = false },
         )
     }
@@ -826,6 +844,8 @@ private fun FilmBottomDock(
     isRecording: Boolean,
     isCapturing: Boolean,
     isCountingDown: Boolean,
+    latestThumbnail: Bitmap?,
+    onOpenGallery: () -> Unit,
     onOpenSwitcher: () -> Unit,
     onImportClick: () -> Unit,
     onShutterClick: () -> Unit,
@@ -896,19 +916,28 @@ private fun FilmBottomDock(
                 Surface(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = !isCapturing, role = Role.Button, onClick = onImportClick),
-                    shape = CircleShape,
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isCapturing, role = Role.Button, onClick = onOpenGallery),
+                    shape = RoundedCornerShape(12.dp),
                     color = Color.White.copy(alpha = if (!isCapturing) 0.08f else 0.04f),
                     border = BorderStroke(1.dp, SubtleHairline),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = "Import photo",
-                            tint = RizzCamColors.PrimaryText.copy(alpha = if (!isCapturing) 1f else 0.35f),
-                            modifier = Modifier.size(19.dp),
-                        )
+                        if (latestThumbnail != null && !latestThumbnail.isRecycled) {
+                            Image(
+                                bitmap = latestThumbnail.asImageBitmap(),
+                                contentDescription = "Film Roll",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = "Film Roll",
+                                tint = RizzCamColors.PrimaryText.copy(alpha = if (!isCapturing) 1f else 0.35f),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }
