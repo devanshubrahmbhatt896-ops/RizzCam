@@ -99,12 +99,7 @@ fun ExportSheet(
             is ExportState.Error -> ErrorContent(
                 state = state,
                 onRetry = { onRetry(state.masterFile) },
-                onDiscard = {
-                    if (state.masterFile.exists()) {
-                        state.masterFile.delete()
-                    }
-                    onDismiss()
-                },
+                onDiscard = onDismiss,
             )
         }
     }

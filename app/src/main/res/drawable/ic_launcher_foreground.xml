@@ -5,26 +5,20 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Subtle shared intersection highlight -->
-    <path
-        android:fillColor="#1FF5F5F7"
-        android:pathData="M43,40.5 H65 A2.5,2.5 0 0 1 67.5,43 V65 A2.5,2.5 0 0 1 65,67.5 H43 A2.5,2.5 0 0 1 40.5,65 V43 A2.5,2.5 0 0 1 43,40.5 Z" />
-
-    <!-- Horizontal 16:9 frame (48 x 27, centered at 54,54) -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M33.5,40.5 H74.5 A3.5,3.5 0 0 1 78,44 V64 A3.5,3.5 0 0 1 74.5,67.5 H33.5 A3.5,3.5 0 0 1 30,64 V44 A3.5,3.5 0 0 1 33.5,40.5 Z"
-        android:strokeWidth="2.8"
-        android:strokeColor="#F5F5F7"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <!-- Vertical 9:16 frame (27 x 48, centered at 54,54) -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M44,30 H64 A3.5,3.5 0 0 1 67.5,33.5 V74.5 A3.5,3.5 0 0 1 64,78 H44 A3.5,3.5 0 0 1 40.5,74.5 V33.5 A3.5,3.5 0 0 1 44,30 Z"
-        android:strokeWidth="2.8"
-        android:strokeColor="#F5F5F7"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+    <group android:pivotX="54" android:pivotY="54" android:rotation="0">
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#F5F5F7"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:pathData="M36,40.5 H60.5 M74.5,41 Q78,42 78,46.5 V61.5 Q78,67.5 72,67.5 H47.5 M33.5,67 Q30,66 30,61.5 V46.5 Q30,40.5 36,40.5" />
+    </group>
+    <group android:pivotX="54" android:pivotY="54" android:rotation="90">
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#F5F5F7"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:pathData="M36,40.5 H60.5 M74.5,41 Q78,42 78,46.5 V61.5 Q78,67.5 72,67.5 H47.5 M33.5,67 Q30,66 30,61.5 V46.5 Q30,40.5 36,40.5" />
+    </group>
 </vector>

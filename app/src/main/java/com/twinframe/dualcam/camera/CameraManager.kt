@@ -1,6 +1,13 @@
 package com.twinframe.dualcam.camera
 
 import android.Manifest
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CaptureRequest
+import androidx.camera.camera2.interop.cameraCharacteristics
+import androidx.camera.camera2.interop.camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.MirrorMode
+import androidx.camera.camera2.interop.CameraCaptureSessionInterop
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -8,9 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager as AndroidCamera2Manager
 import android.media.ExifInterface
-import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -44,17 +49,14 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import androidx.media3.common.MimeTypes
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,6 +105,7 @@ data class QualityCapability(
  * Manages CameraX lifecycle, 4:3 master preview, per-lens quality/FPS capabilities,
  * and 4:3 video recording.
  */
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 class CameraManager(
     private val context: Context,
 ) {
@@ -131,7 +134,7 @@ class CameraManager(
     val lensCapabilities: StateFlow<List<QualityCapability>> = _lensCapabilities.asStateFlow()
 
     private val _supportedQualities = MutableStateFlow(
-        listOf(VideoQuality.FHD_1080, VideoQuality.HD_720),
+        emptyList<VideoQuality>(),
     )
     val supportedQualities: StateFlow<List<VideoQuality>> = _supportedQualities.asStateFlow()
 
@@ -161,7 +164,6 @@ class CameraManager(
     val captureMode: StateFlow<CaptureMode> = _captureMode.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var timerJob: Job? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var activeCamera: Camera? = null
@@ -181,13 +183,39 @@ class CameraManager(
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener(
             {
-                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.INITIALIZED)) {
+                if (!scope.isActive || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.INITIALIZED)) {
                     return@addListener
                 }
                 try {
                     val provider = cameraProviderFuture.get()
                     cameraProvider = provider
-                    bindUseCases(provider, previewView, lifecycleOwner)
+                    bindJob?.cancel()
+                    val facing = _lensFacing.value
+                    val selector = CameraSelector.Builder().requireLensFacing(facing).build()
+                    val info = provider.getCameraInfo(selector)
+                    videoCapture = null
+                    imageCapture = null
+                    activeCamera = null
+                    provider.unbindAll()
+                    bindJob = scope.launch {
+                        try {
+                            val probe = cache[facing]?.takeUnless { refreshProbe } ?: withContext(Dispatchers.IO) {
+                                captureDirectory = context.cacheDir
+                                val chars = info.cameraCharacteristics
+                                probeCameraCapabilities(info, chars)
+                            }.also {
+                                cache[facing] = it
+                                refreshProbe = false
+                            }
+                            if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED) {
+                                bindUseCases(provider, previewView, lifecycleOwner, selector, probe)
+                            }
+                        } catch (e: Exception) {
+                            if (!isActive) return@launch
+                            Log.e(TAG, "Camera setup failed", e)
+                            clearBoundState(e.message ?: "Camera unavailable")
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to initialize camera provider", e)
                     _cameraError.value = e.localizedMessage ?: "Failed to initialize camera."
@@ -197,364 +225,203 @@ class CameraManager(
         )
     }
 
+    private var refreshProbe = true
+    private var bindJob: Job? = null
+    private lateinit var captureDirectory: File
+    private data class Preset(
+        val quality: VideoQuality,
+        val size: Size,
+        val fps: VideoFps,
+        val range: Range<Int>,
+        val mime: String,
+        val combined: Boolean,
+    )
+
+    private data class Probe(
+        val chars: CameraCharacteristics,
+        val diagnostics: String,
+        val presets: MutableList<Preset>,
+    )
+
+    private val cache = mutableMapOf<Int, Probe>()
+
+    private fun publish(probe: Probe?) {
+        val options = probe?.presets.orEmpty().distinctBy { it.quality to it.fps }
+        val capabilities = options.groupBy { it.quality }.map { (quality, group) ->
+            val active = group.firstOrNull { it.fps == _selectedFps.value } ?: group.first()
+            QualityCapability(quality, active.size.toString(), group.map { it.fps })
+        }
+        _lensCapabilities.value = capabilities
+        _supportedQualities.value = capabilities.map { it.quality }
+        val selected = capabilities.find { it.quality == _selectedQuality.value } ?: capabilities.firstOrNull()
+        _supportedFpsForSelectedQuality.value = selected?.supportedFps.orEmpty()
+        if (selected != null) {
+            _selectedQuality.value = selected.quality
+            if (_selectedFps.value !in selected.supportedFps) _selectedFps.value = selected.supportedFps.first()
+        }
+    }
+
+    private fun probeCameraCapabilities(cameraInfo: CameraInfo, cameraCharacteristics: CameraCharacteristics): Probe {
+        val c = cameraCharacteristics
+        val map = requireNotNull(c[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP])
+        val streams = listOf(MediaRecorder::class.java, SurfaceTexture::class.java).associateWith { type ->
+            map.getOutputSizes(type).orEmpty().filter { it.width * 3 == it.height * 4 }.sortedByDescending { it.width }
+        }
+        val ae = c[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
+            it.isEncoder && if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated
+            else !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.")
+        }
+        val encoders = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC).associateWith { mime ->
+            codecs.filter { mime in it.supportedTypes }.mapNotNull {
+                runCatching { it.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
+            }
+        }
+        val qualities = Recorder.getVideoCapabilities(cameraInfo, Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES)
+            .getSupportedQualities(DynamicRange.SDR)
+        val supported = mutableListOf<String>()
+        val presets = mutableListOf<Preset>()
+        for (size in streams.values.flatten().distinct().sortedByDescending { it.width }) {
+            val quality = when {
+                size.height >= 2160 -> VideoQuality.UHD_4K
+                size.height >= 1080 -> VideoQuality.FHD_1080
+                size.height >= 720 -> VideoQuality.HD_720
+                else -> null
+            }
+            for ((mime, caps) in encoders) {
+                val rates = caps.mapNotNull {
+                    runCatching {
+                        if (it.isSizeSupported(size.width, size.height))
+                            it.getSupportedFrameRatesFor(size.width, size.height) else null
+                    }.getOrNull()
+                }
+                if (rates.isEmpty()) continue
+                supported += "$size/$mime"
+                if (quality == null || (quality.quality !in qualities &&
+                        !(quality == VideoQuality.FHD_1080 && Quality.FHD in qualities))) continue
+                val duration = streams.filterValues { size in it }.keys.maxOf { map.getOutputMinFrameDuration(it, size) }
+                val session = SessionConfig(listOf(buildPreview(), buildVideoCapture(quality, size, mime)))
+                val ranges = runCatching { cameraInfo.getSupportedFrameRateRanges(session) }
+                    .onFailure { Log.w(TAG, "Unsupported session $size $mime: ${it.message}") }.getOrNull() ?: continue
+                for (fps in VideoFps.entries) {
+                    if (duration * fps.fps > 1_010_000_000L || rates.none { it.contains(fps.fps.toDouble()) }) continue
+                    val range = ae.filter { it.upper == fps.fps && it in ranges }.maxByOrNull { it.lower } ?: continue
+                    val combined = SessionConfig.Builder(listOf(buildPreview(), buildVideoCapture(quality, size, mime), buildImageCapture()))
+                        .setFrameRateRange(range).build()
+                    val supportsCombined = runCatching { cameraInfo.isSessionConfigSupported(combined) }.getOrDefault(false)
+                    presets += Preset(quality, size, fps, range, mime, supportsCombined)
+                }
+            }
+        }
+        presets.sortWith(compareByDescending<Preset> { it.quality.ordinal }.thenBy { it.fps.ordinal }
+            .thenBy { kotlin.math.abs(it.size.width - it.quality.target4x3Size.width) })
+        val diagnostics = "sensor=${c[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]} " +
+            "level=${c[CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL]} raw=$streams AE=${ae.toList()} " +
+            "CameraX=$qualities encoder=$supported"
+        return Probe(c, diagnostics, presets)
+    }
+
     private fun bindUseCases(
         provider: ProcessCameraProvider,
         previewView: PreviewView,
-        lifecycleOwner: LifecycleOwner,
+        owner: LifecycleOwner,
+        selector: CameraSelector,
+        probe: Probe,
     ) {
-        provider.unbindAll()
-
-        val cameraSelector = CameraSelector.Builder()
-            .requireLensFacing(_lensFacing.value)
-            .build()
-
-        val resolutionSelector = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-            .build()
-
-        val preview = Preview.Builder()
-            .setResolutionSelector(resolutionSelector)
-            .build()
-            .also { it.surfaceProvider = previewView.surfaceProvider }
-
-        try {
-            val cameraInfo = provider.getCameraInfo(cameraSelector)
-            val capabilities = queryLensCapabilities(cameraInfo, preview, _lensFacing.value)
-            _lensCapabilities.value = capabilities
-
-            val availableQualities = capabilities.map { it.quality }
-            if (availableQualities.isNotEmpty()) {
-                _supportedQualities.value = availableQualities
+        val photo = _captureMode.value == CaptureMode.PHOTO
+        while (true) {
+            publish(probe)
+            val preset = probe.presets.find { it.quality == _selectedQuality.value && it.fps == _selectedFps.value }
+            if (preset == null && !photo) {
+                Log.e(TAG, "lens=${_lensFacing.value} ${probe.diagnostics} exposed=[]")
+                clearBoundState("No compatible 4:3 recording preset. Photo mode is available.")
+                return
             }
-
-            // Keep selected quality if supported on this lens; otherwise pick highest supported
-            val effectiveCapability = capabilities.firstOrNull { it.quality == _selectedQuality.value }
-                ?: capabilities.firstOrNull()
-            val effectiveQuality = effectiveCapability?.quality ?: _selectedQuality.value
-            _selectedQuality.value = effectiveQuality
-
-            val allowedFps = effectiveCapability?.supportedFps ?: listOf(VideoFps.FPS_30)
-            _supportedFpsForSelectedQuality.value = allowedFps
-
-            val effectiveFps = if (_selectedFps.value in allowedFps) {
-                _selectedFps.value
-            } else {
-                if (VideoFps.FPS_30 in allowedFps) VideoFps.FPS_30 else allowedFps.first()
-            }
-            _selectedFps.value = effectiveFps
-
-            val capture = buildVideoCapture(effectiveQuality)
-            val photoCapture = buildImageCapture()
-            val fpsRange = Range(effectiveFps.fps, effectiveFps.fps)
-
-            val (camera, boundVideo, boundImage) = try {
-                val combinedConfig = SessionConfig.Builder(listOf(preview, capture, photoCapture))
-                    .setFrameRateRange(fpsRange)
-                    .build()
-                val cam = provider.bindToLifecycle(
-                    lifecycleOwner,
-                    cameraSelector,
-                    combinedConfig,
-                )
-                Triple(cam, capture, photoCapture)
-            } catch (combinedEx: IllegalArgumentException) {
-                Log.w(
-                    TAG,
-                    "Combined Preview+Video+Photo binding rejected; binding active mode=${_captureMode.value}",
-                    combinedEx,
-                )
-                provider.unbindAll()
-                if (_captureMode.value == CaptureMode.PHOTO) {
-                    val photoOnlyConfig = SessionConfig.Builder(listOf(preview, photoCapture)).build()
-                    val cam = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        cameraSelector,
-                        photoOnlyConfig,
-                    )
-                    Triple(cam, null, photoCapture)
-                } else {
-                    val videoOnlyConfig = SessionConfig.Builder(listOf(preview, capture))
-                        .setFrameRateRange(fpsRange)
-                        .build()
-                    val cam = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        cameraSelector,
-                        videoOnlyConfig,
-                    )
-                    Triple(cam, capture, null)
-                }
-            }
-
-            updateBoundCapture(camera, boundVideo, boundImage, effectiveQuality, effectiveFps)
-        } catch (e: IllegalArgumentException) {
-            if (_selectedFps.value != VideoFps.FPS_30) {
-                Log.w(TAG, "Requested ${_selectedFps.value.fps}fps rejected; falling back to 30fps", e)
-                _selectedFps.value = VideoFps.FPS_30
-                bindUseCases(provider, previewView, lifecycleOwner)
-            } else {
-                Log.e(TAG, "Failed to bind 4:3 camera use cases", e)
-                clearBoundState(e.localizedMessage ?: "Unable to bind camera.")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to bind 4:3 camera use cases", e)
-            clearBoundState(e.localizedMessage ?: "Unable to bind camera.")
-        }
-    }
-
-    private val hevcEncoderInfo: Pair<String, MediaCodecInfo.VideoCapabilities>? by lazy {
-        findHardwareEncoderCapabilities(MimeTypes.VIDEO_H265)?.also { (name, caps) ->
-            val supports4k4x3 = caps.isSizeSupported(3264, 2448)
-            Log.i(
-                TAG,
-                "HEVC encoder=$name, widths=${caps.supportedWidths}, heights=${caps.supportedHeights}, supports3264x2448=$supports4k4x3",
-            )
-        } ?: run {
-            Log.i(TAG, "HEVC encoder=none (falling back to AVC)")
-            null
-        }
-    }
-
-    private val avcEncoderInfo: Pair<String, MediaCodecInfo.VideoCapabilities>? by lazy {
-        findHardwareEncoderCapabilities(MimeTypes.VIDEO_H264)?.also { (name, caps) ->
-            Log.i(
-                TAG,
-                "AVC encoder=$name, widths=${caps.supportedWidths}, heights=${caps.supportedHeights}",
-            )
-        }
-    }
-
-    private val activeVideoMimeType: String
-        get() = if (hevcEncoderInfo != null) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
-
-    private fun findHardwareEncoderCapabilities(
-        mimeType: String,
-    ): Pair<String, MediaCodecInfo.VideoCapabilities>? {
-        return try {
-            val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            val hardwareEncoder = codecInfos.firstOrNull { info ->
-                info.isEncoder &&
-                    info.isHardwareAccelerated &&
-                    mimeType in info.supportedTypes
-            } ?: codecInfos.firstOrNull { info ->
-                info.isEncoder && mimeType in info.supportedTypes
-            }
-            val caps = hardwareEncoder
-                ?.getCapabilitiesForType(mimeType)
-                ?.videoCapabilities
-            if (hardwareEncoder != null && caps != null) {
-                hardwareEncoder.name to caps
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to query $mimeType encoder capabilities", e)
-            null
-        }
-    }
-
-    private fun isEncoderSizeSupported(width: Int, height: Int): Boolean {
-        val hevcCaps = hevcEncoderInfo?.second
-        if (hevcCaps != null) {
-            return hevcCaps.isSizeSupported(width, height)
-        }
-        val avcCaps = avcEncoderInfo?.second ?: return true
-        return avcCaps.isSizeSupported(width, height)
-    }
-
-    private fun query4x3StreamSizes(lensFacing: Int): List<Size> {
-        val targetFacing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
-            CameraCharacteristics.LENS_FACING_FRONT
-        } else {
-            CameraCharacteristics.LENS_FACING_BACK
-        }
-        return try {
-            val cam2Manager = context.getSystemService(Context.CAMERA_SERVICE) as? AndroidCamera2Manager
-                ?: return emptyList()
-            for (cameraId in cam2Manager.cameraIdList) {
-                val chars = cam2Manager.getCameraCharacteristics(cameraId)
-                if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
-                val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
-                return map.getOutputSizes(MediaRecorder::class.java)
-                    ?.filter { size ->
-                        size.width * 3 == size.height * 4 &&
-                            isEncoderSizeSupported(size.width, size.height)
+            val preview = buildPreview().also { it.surfaceProvider = previewView.surfaceProvider }
+            val video = preset?.takeUnless { photo }?.let { buildVideoCapture(it.quality, it.size, it.mime) }
+            val image = buildImageCapture()
+            // Video FPS constraints can silently cap JPEG resolution. Give stills a dedicated session.
+            val attempts = if (!photo && preset?.combined == true) listOf(true, false) else listOf(false)
+            for (combined in attempts) {
+                val v = video.takeIf { combined || !photo }
+                val i = image.takeIf { combined || photo }
+                try {
+                    val session = SessionConfig.Builder(listOfNotNull(preview, v, i)).apply {
+                        camera2Interop { tune(this, probe.chars, photo) }
+                        if (v != null) setFrameRateRange(requireNotNull(preset).range)
+                    }.build()
+                    val camera = provider.bindToLifecycle(owner, selector, session)
+                    check(v == null || v.resolutionInfo?.resolution == preset?.size)
+                    updateBoundCapture(camera, v, i)
+                    val lens = if (_lensFacing.value == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"
+                    val exposed = probe.presets.distinctBy { it.quality to it.fps }.map { "(${it.size},${it.fps.fps},${it.mime})" }
+                    Log.i(TAG, "lens=$lens ${probe.diagnostics} exposed=$exposed mode=${_captureMode.value} " +
+                        "video=${v?.resolutionInfo?.resolution} image=${i?.resolutionInfo?.resolution} " +
+                        "fps=${preset?.range.takeIf { v != null }} bitrate=${v?.output?.targetVideoEncodingBitRate} " +
+                        "stabilization=${v?.isVideoStabilizationEnabled}")
+                    return
+                } catch (e: Exception) {
+                    provider.unbindAll()
+                    Log.w(TAG, "combined=$combined rejected $preset: ${e.message?.take(120)}")
+                    if (!combined) {
+                        if (photo || preset == null) throw e
+                        probe.presets.remove(preset)
                     }
-                    ?.sortedByDescending { it.width * it.height }
-                    ?: emptyList()
-            }
-            emptyList()
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to query 4:3 stream sizes", e)
-            emptyList()
-        }
-    }
-
-    private fun queryLensCapabilities(
-        cameraInfo: CameraInfo,
-        preview: Preview,
-        lensFacing: Int,
-    ): List<QualityCapability> {
-        val videoCapabilities = Recorder.getVideoCapabilities(
-            cameraInfo,
-            Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES,
-        )
-        val rawQualities = videoCapabilities.getSupportedQualities(DynamicRange.SDR)
-        val encoder4x3Sizes = query4x3StreamSizes(lensFacing)
-
-        val result = QUALITY_ORDER_HIGH_TO_LOW.mapNotNull { videoQuality ->
-            val matched4x3Size = when (videoQuality) {
-                VideoQuality.UHD_4K -> encoder4x3Sizes.firstOrNull { it.height >= 2160 }
-                VideoQuality.FHD_1080 -> encoder4x3Sizes.firstOrNull { it.height in 1080..2159 }
-                VideoQuality.HD_720 -> encoder4x3Sizes.firstOrNull { it.height in 720..1079 }
-            }
-
-            val fallbackQuality = if (encoder4x3Sizes.isEmpty()) {
-                resolveCameraXQuality(videoQuality, rawQualities)
-            } else {
-                null
-            }
-            if (matched4x3Size == null && fallbackQuality == null) {
-                return@mapNotNull null
-            }
-
-            val probeResolution = matched4x3Size ?: fallbackQuality?.let {
-                videoCapabilities.getResolution(it, DynamicRange.SDR)
-            }
-            val probeCapture = buildVideoCapture(videoQuality)
-            val probeSessionConfig = SessionConfig(listOf(preview, probeCapture))
-            val supportedRanges = cameraInfo.getSupportedFrameRateRanges(probeSessionConfig)
-
-            val supportedFps = resolveSupportedFps(
-                supportedRanges = supportedRanges,
-                profileResolution = probeResolution,
-                lensFacing = lensFacing,
-            )
-            val resLabel = probeResolution?.let { "${it.width}x${it.height}" }.orEmpty()
-
-            QualityCapability(
-                quality = videoQuality,
-                resolutionLabel = resLabel,
-                supportedFps = supportedFps,
-            )
-        }
-
-        val lensName = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"
-        Log.i(
-            TAG,
-            "Lens=$lensName encoder4x3=${encoder4x3Sizes.map { "${it.width}x${it.height}" }}, " +
-                "capabilities=${result.joinToString { "${it.quality.label}(${it.resolutionLabel}):${it.supportedFps.map { f -> f.fps }}" }}",
-        )
-        return result
-    }
-
-    private fun resolveCameraXQuality(
-        videoQuality: VideoQuality,
-        rawQualities: List<Quality>,
-    ): Quality? = when (videoQuality) {
-        VideoQuality.UHD_4K -> Quality.UHD.takeIf { it in rawQualities }
-        VideoQuality.FHD_1080 -> when {
-            Quality.QHD in rawQualities -> Quality.QHD
-            Quality.FHD in rawQualities -> Quality.FHD
-            else -> null
-        }
-        VideoQuality.HD_720 -> Quality.HD.takeIf { it in rawQualities }
-    }
-
-    private fun resolveSupportedFps(
-        supportedRanges: Set<Range<Int>>,
-        profileResolution: android.util.Size?,
-        lensFacing: Int,
-    ): List<VideoFps> {
-        if (supportedRanges.isNotEmpty()) {
-            val fpsList = buildList {
-                if (Range(30, 30) in supportedRanges || supportedRanges.any { it.upper == 30 && it.lower <= 30 }) {
-                    add(VideoFps.FPS_30)
-                }
-                if (Range(60, 60) in supportedRanges) {
-                    add(VideoFps.FPS_60)
                 }
             }
-            if (fpsList.isNotEmpty()) {
-                return fpsList
-            }
-        }
-
-        // Fallback via Camera2 StreamConfigurationMap output min frame duration
-        val supports60ViaStreamMap = profileResolution?.let { size ->
-            querySupports60FpsFromStreamMap(lensFacing, size)
-        } ?: false
-
-        return if (supports60ViaStreamMap) {
-            listOf(VideoFps.FPS_30, VideoFps.FPS_60)
-        } else {
-            listOf(VideoFps.FPS_30)
         }
     }
 
-    private fun querySupports60FpsFromStreamMap(
-        lensFacing: Int,
-        size: android.util.Size,
-    ): Boolean {
-        val targetFacing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
-            CameraCharacteristics.LENS_FACING_FRONT
-        } else {
-            CameraCharacteristics.LENS_FACING_BACK
+    private fun tune(ext: CameraCaptureSessionInterop, c: CameraCharacteristics, photo: Boolean) {
+        fun apply(key: CaptureRequest.Key<Int>, modes: CameraCharacteristics.Key<IntArray>, value: Int) {
+            if (c[modes]?.contains(value) == true) ext.setCaptureRequestOption(key, value)
         }
-        return try {
-            val cam2Manager = context.getSystemService(Context.CAMERA_SERVICE) as? AndroidCamera2Manager
-                ?: return false
-            for (cameraId in cam2Manager.cameraIdList) {
-                val chars = cam2Manager.getCameraCharacteristics(cameraId)
-                if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
-                val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
-                val minDurationNs = map.getOutputMinFrameDuration(MediaRecorder::class.java, size)
-                if (minDurationNs > 0L) {
-                    val maxFps = 1_000_000_000.0 / minDurationNs.toDouble()
-                    return maxFps >= 59.0
-                }
-            }
-            false
-        } catch (e: Exception) {
-            Log.w(TAG, "StreamConfigurationMap FPS fallback failed", e)
-            false
-        }
+        apply(CaptureRequest.EDGE_MODE, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+        apply(CaptureRequest.NOISE_REDUCTION_MODE, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES,
+            CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+        apply(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES,
+            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
+        apply(CaptureRequest.CONTROL_MODE, CameraCharacteristics.CONTROL_AVAILABLE_MODES, CaptureRequest.CONTROL_MODE_AUTO)
+        apply(CaptureRequest.CONTROL_AF_MODE, CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES,
+            if (photo) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
     }
 
     private fun buildVideoCapture(
-        quality: VideoQuality,
+        quality: VideoQuality, targetSize: Size, mime: String,
     ): VideoCapture<Recorder> {
         val recorder = Recorder.Builder()
             .setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES)
-            .setVideoMimeType(activeVideoMimeType)
+            .setVideoMimeType(mime)
+            .setAudioMimeType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            .setTargetAudioEncodingBitRate(192_000)
+            .setAudioProcessors(listOf(CaptureResampler()))
             .setAspectRatio(AspectRatio.RATIO_4_3)
             .setTargetVideoEncodingBitRate(quality.targetBitrate)
             .build()
 
-        val targetSize = quality.target4x3Size
         val videoResolutionSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(
                 ResolutionStrategy(
                     targetSize,
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                    ResolutionStrategy.FALLBACK_RULE_NONE,
                 ),
             )
-            .setResolutionFilter { supportedSizes, _ ->
-                val encoderSupported = supportedSizes.filter { size ->
-                    isEncoderSizeSupported(size.width, size.height)
-                }
-                val candidates = encoderSupported.ifEmpty { supportedSizes }
-                val fourByThree = candidates.filter { it.width * 3 == it.height * 4 }
-                fourByThree.ifEmpty { candidates }
-            }
+            .setResolutionFilter { sizes, _ -> sizes.filter { it == targetSize } }
             .build()
 
         return VideoCapture.Builder(recorder)
+            .setMirrorMode(MirrorMode.MIRROR_MODE_OFF)
             .setResolutionSelector(videoResolutionSelector)
             .setHighResolutionDisabled(false)
             .setVideoStabilizationEnabled(false)
             .build()
     }
+
+    private fun buildPreview() = Preview.Builder()
+        .setResolutionSelector(ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build())
+        .build()
 
     private fun buildImageCapture(): ImageCapture {
         val imageResolutionSelector = ResolutionSelector.Builder()
@@ -563,6 +430,7 @@ class CameraManager(
             .build()
 
         return ImageCapture.Builder()
+            .setJpegQuality(100)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setResolutionSelector(imageResolutionSelector)
             .build()
@@ -572,8 +440,6 @@ class CameraManager(
         camera: Camera,
         capture: VideoCapture<Recorder>?,
         photoCapture: ImageCapture?,
-        quality: VideoQuality,
-        fps: VideoFps,
     ) {
         activeCamera = camera
         videoCapture = capture
@@ -606,34 +472,6 @@ class CameraManager(
         val resolvedLabel = if (size != null) "${size.width}x${size.height}" else ""
         _activeResolutionLabel.value = resolvedLabel
 
-        if (resolvedLabel.isNotEmpty() && capture != null) {
-            _lensCapabilities.value = _lensCapabilities.value.map { cap ->
-                if (cap.quality == quality) cap.copy(resolutionLabel = resolvedLabel) else cap
-            }
-        }
-
-        val lensName = if (_lensFacing.value == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"
-        val codecCapabilities = Recorder.getVideoCapabilities(
-            camera.cameraInfo,
-            Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES,
-        )
-        val rawSupported = codecCapabilities.getSupportedQualities(DynamicRange.SDR)
-        val effectiveCameraXQuality = resolveCameraXQuality(quality, rawSupported) ?: quality.quality
-        val defaultProfileRes = codecCapabilities
-            .getResolution(effectiveCameraXQuality, DynamicRange.SDR)
-            ?.let { "${it.width}x${it.height}" }
-            ?: "none"
-        val photoRes = photoCapture?.resolutionInfo?.resolution?.let { "${it.width}x${it.height}" } ?: "unbound"
-        Log.i(
-            TAG,
-            "Bound $lensName: mode=${_captureMode.value}, mime=$activeVideoMimeType, " +
-                "quality=${quality.label}, fps=${fps.fps}, " +
-                "actual4x3Resolution=$resolvedLabel, photo4x3Resolution=$photoRes, " +
-                "defaultProfileResolution=$defaultProfileRes, " +
-                "targetBitrate=${capture?.output?.targetVideoEncodingBitRate ?: 0}, " +
-                "videoStabilization=${capture?.isVideoStabilizationEnabled ?: false}, " +
-                "rotation=${capture?.targetRotation ?: 0}, mirrorMode=${capture?.mirrorMode ?: 0}",
-        )
         _cameraError.value = null
     }
 
@@ -757,16 +595,12 @@ class CameraManager(
             return
         }
         _captureMode.value = mode
-        val needsRebind = (mode == CaptureMode.PHOTO && imageCapture == null) ||
-            (mode == CaptureMode.VIDEO && videoCapture == null)
-        if (needsRebind) {
-            bindCamera(previewView, lifecycleOwner)
-        }
+        bindCamera(previewView, lifecycleOwner)
     }
 
     /**
      * Captures a 4:3 master JPEG, rotates upright via EXIF, crops centered 16:9 and 9:16 JPEGs
-     * at 95% quality, and saves both to `Pictures/TwinFrame`.
+     * at 98% quality, and saves both to `Pictures/TwinFrame`.
      */
     fun capturePhoto(
         onSaved: (landscapeUri: Uri?, portraitUri: Uri?, error: String?) -> Unit,
@@ -782,7 +616,7 @@ class CameraManager(
         }
 
         val timestamp = System.currentTimeMillis()
-        val masterFile = File(context.cacheDir, "master_4x3_$timestamp.jpg")
+        val masterFile = File(captureDirectory, "master_4x3_$timestamp.jpg")
         val outputOptions = ImageCapture.OutputFileOptions.Builder(masterFile).build()
 
         capture.takePicture(
@@ -790,6 +624,7 @@ class CameraManager(
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    if (!scope.isActive) return discard(masterFile)
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             processAndSaveDualPhotos(masterFile, timestamp)
@@ -800,9 +635,7 @@ class CameraManager(
 
                 override fun onError(exception: ImageCaptureException) {
                     Log.e(TAG, "Photo capture failed", exception)
-                    if (masterFile.exists()) {
-                        masterFile.delete()
-                    }
+                    discard(masterFile)
                     val message = exception.localizedMessage ?: "Photo capture failed."
                     _cameraError.value = message
                     onSaved(null, null, message)
@@ -817,10 +650,10 @@ class CameraManager(
     ): Triple<Uri?, Uri?, String?> {
         var decoded: Bitmap? = null
         var upright: Bitmap? = null
-        var landscape: Bitmap? = null
-        var portrait: Bitmap? = null
         return try {
-            decoded = BitmapFactory.decodeFile(masterFile.absolutePath)
+            decoded = BitmapFactory.decodeFile(masterFile.absolutePath, BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
                 ?: throw IOException("Failed to decode captured photo.")
 
             val exif = ExifInterface(masterFile.absolutePath)
@@ -837,26 +670,33 @@ class CameraManager(
             val w = upright.width
             val h = upright.height
 
-            landscape = cropCenteredAspect(upright, 16f / 9f)
-            portrait = cropCenteredAspect(upright, 9f / 16f)
-
-            val landscapeUri = saveJpegToMediaStore(landscape, "TwinFrame_16x9_$timestamp.jpg")
-            val portraitUri = saveJpegToMediaStore(portrait, "TwinFrame_9x16_$timestamp.jpg")
-
-            Log.i(
-                TAG,
-                "Saved dual photos from ${w}x${h}: 16:9=${landscape.width}x${landscape.height}, " +
-                    "9:16=${portrait.width}x${portrait.height}",
-            )
+            fun save(x: Int, y: Int): Uri {
+                val unit = minOf(w / x, h / y)
+                val width = unit * x
+                val height = unit * y
+                val crop = Bitmap.createBitmap(upright, (w - width) / 2, (h - height) / 2, width, height)
+                return try {
+                    saveJpegToMediaStore(crop, "TwinFrame_${x}x${y}_$timestamp.jpg", exif).also {
+                        Log.i(TAG, "Saved photo master=${w}x$h crop=$x:$y size=${width}x$height quality=98")
+                    }
+                } finally {
+                    if (crop !== upright) crop.recycle()
+                }
+            }
+            val landscapeUri = save(16, 9)
+            val portraitUri = try {
+                save(9, 16)
+            } catch (e: Exception) {
+                context.contentResolver.delete(landscapeUri, null, null)
+                throw e
+            }
             Triple(landscapeUri, portraitUri, null)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to crop/save dual photos", e)
             Triple(null, null, e.localizedMessage ?: "Failed to save photos.")
         } finally {
-            landscape?.recycle()
-            portrait?.recycle()
             upright?.recycle()
-            decoded?.recycle()
+            if (decoded !== upright) decoded?.recycle()
             if (masterFile.exists()) {
                 masterFile.delete()
             }
@@ -884,25 +724,7 @@ class CameraManager(
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
-    private fun cropCenteredAspect(source: Bitmap, targetRatio: Float): Bitmap {
-        val w = source.width
-        val h = source.height
-        val inputRatio = w.toFloat() / h.toFloat()
-        val cropW: Int
-        val cropH: Int
-        if (inputRatio < targetRatio) {
-            cropW = w
-            cropH = (w / targetRatio).roundToInt().coerceIn(1, h)
-        } else {
-            cropH = h
-            cropW = (h * targetRatio).roundToInt().coerceIn(1, w)
-        }
-        val x = ((w - cropW) / 2).coerceAtLeast(0)
-        val y = ((h - cropH) / 2).coerceAtLeast(0)
-        return Bitmap.createBitmap(source, x, y, cropW, cropH)
-    }
-
-    private fun saveJpegToMediaStore(bitmap: Bitmap, displayName: String): Uri {
+    private fun saveJpegToMediaStore(bitmap: Bitmap, displayName: String, source: ExifInterface): Uri {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
@@ -920,9 +742,19 @@ class CameraManager(
             val outStream = resolver.openOutputStream(itemUri)
                 ?: throw IOException("Failed to open output stream for $displayName.")
             outStream.use { output ->
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 98, output)) {
                     throw IOException("JPEG compression failed for $displayName.")
                 }
+            }
+            val descriptor = resolver.openFileDescriptor(itemUri, "rw") ?: throw IOException("Cannot write EXIF")
+            descriptor.use {
+                val output = ExifInterface(it.fileDescriptor)
+                for (tag in listOf(ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_FOCAL_LENGTH,
+                    ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_ISO_SPEED_RATINGS, ExifInterface.TAG_EXPOSURE_TIME)) {
+                    source.getAttribute(tag)?.let { value -> output.setAttribute(tag, value) }
+                }
+                output.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                output.saveAttributes()
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val publishValues = ContentValues().apply {
@@ -962,7 +794,7 @@ class CameraManager(
         }
 
         val tempFile = File(
-            context.cacheDir,
+            captureDirectory,
             "master_4x3_${System.currentTimeMillis()}.mp4",
         )
         val outputOptions = FileOutputOptions.Builder(tempFile).build()
@@ -979,20 +811,27 @@ class CameraManager(
             }
         }
 
+        _isRecording.value = true
         activeRecording = pendingRecording.start(ContextCompat.getMainExecutor(context)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
                     _cameraError.value = null
                     _isRecording.value = true
-                    startDurationTimer()
+                    _recordingDurationSeconds.value = 0L
+                }
+
+                is VideoRecordEvent.Status -> {
+                    _recordingDurationSeconds.value = event.recordingStats.recordedDurationNanos / 1_000_000_000L
                 }
 
                 is VideoRecordEvent.Finalize -> {
-                    stopDurationTimer()
+                    _recordingDurationSeconds.value = 0L
                     _isRecording.value = false
                     activeRecording = null
 
-                    if (!event.hasError()) {
+                    if (!scope.isActive) {
+                        discard(tempFile)
+                    } else if (!event.hasError()) {
                         onFinalized(tempFile)
                     } else {
                         Log.e(
@@ -1000,9 +839,7 @@ class CameraManager(
                             "Video capture failed with error=${event.error}",
                             event.cause,
                         )
-                        if (tempFile.exists()) {
-                            tempFile.delete()
-                        }
+                        discard(tempFile)
                         _cameraError.value = event.cause?.localizedMessage
                             ?: "Recording failed (error ${event.error})."
                         onFinalized(null)
@@ -1034,6 +871,9 @@ class CameraManager(
         } else {
             CameraSelector.LENS_FACING_BACK
         }
+        _activeResolutionLabel.value = ""
+        publish(cache[_lensFacing.value])
+        refreshProbe = true
         _exposureIndex.value = 0
         bindCamera(previewView, lifecycleOwner)
     }
@@ -1042,7 +882,6 @@ class CameraManager(
      * Stops any active recording, cancels timers, and unbinds CameraX use cases.
      */
     fun release() {
-        stopDurationTimer()
         activeRecording?.stop()
         activeRecording = null
         _isRecording.value = false
@@ -1060,28 +899,11 @@ class CameraManager(
         scope.cancel()
     }
 
-    private fun startDurationTimer() {
-        timerJob?.cancel()
-        _recordingDurationSeconds.value = 0L
-        timerJob = scope.launch {
-            while (isActive) {
-                delay(1_000L)
-                _recordingDurationSeconds.value += 1L
-            }
-        }
-    }
-
-    private fun stopDurationTimer() {
-        timerJob?.cancel()
-        timerJob = null
+    private fun discard(file: File) {
+        Dispatchers.IO.dispatch(kotlin.coroutines.EmptyCoroutineContext) { file.delete() }
     }
 
     companion object {
         private const val TAG = "CameraManager"
-        private val QUALITY_ORDER_HIGH_TO_LOW = listOf(
-            VideoQuality.UHD_4K,
-            VideoQuality.FHD_1080,
-            VideoQuality.HD_720,
-        )
     }
 }

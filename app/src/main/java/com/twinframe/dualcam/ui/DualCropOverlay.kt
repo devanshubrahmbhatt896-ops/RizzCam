@@ -39,10 +39,10 @@ fun DualCropOverlay(
     val textMeasurer = rememberTextMeasurer()
     val borderColor = TwinFrameColors.PrimaryText.copy(alpha = 0.80f)
     val tickColor = TwinFrameColors.PrimaryText.copy(alpha = 0.90f)
-    val scrimColor = Color.Black.copy(alpha = 0.45f)
+    val scrimColor = Color.Black.copy(alpha = 0.28f)
     val labelStyle = TextStyle(
         color = TwinFrameColors.PrimaryText.copy(alpha = 0.85f),
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         letterSpacing = 0.4.sp,
@@ -96,7 +96,7 @@ fun DualCropOverlay(
         val scrimPath = Path.combine(PathOperation.Difference, fullPath, activePath)
         drawPath(path = scrimPath, color = scrimColor)
 
-        val strokeWidth = 1.dp.toPx()
+        val strokeWidth = 0.55.dp.toPx()
 
         when (mode) {
             OverlayMode.LANDSCAPE_16_9 -> {
@@ -110,7 +110,7 @@ fun DualCropOverlay(
                 drawCropFrame(portraitRect, borderColor, strokeWidth)
 
                 val tickLength = 10.dp.toPx()
-                val tickStroke = 1.5.dp.toPx()
+                val tickStroke = 1.dp.toPx()
                 drawCornerTicks(landscapeRect, tickLength, tickColor, tickStroke)
                 drawCornerTicks(portraitRect, tickLength, tickColor, tickStroke)
                 drawCornerTicks(safeZoneRect, tickLength * 0.7f, tickColor.copy(alpha = 0.65f), strokeWidth)

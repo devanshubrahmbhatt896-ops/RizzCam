@@ -3,6 +3,10 @@ package com.twinframe.dualcam.ui
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -84,7 +88,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private val PopoverSurfaceColor = Color(0xFF1C1C1E).copy(alpha = 0.92f)
-private val PopoverBorderColor = TwinFrameColors.SecondaryText.copy(alpha = 0.40f)
+private val PopoverBorderColor = TwinFrameColors.HairlineBorder
 
 /**
  * Main camera screen hosting the 4:3 master preview, dual-crop overlay, quality/FPS controls,
@@ -99,9 +103,8 @@ fun CameraScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val cameraManager = remember(context) { CameraManager(context) }
+    val cameraManager = remember(context, lifecycleOwner) { CameraManager(context) }
     val isRecording by cameraManager.isRecording.collectAsStateWithLifecycle()
-    val durationSeconds by cameraManager.recordingDurationSeconds.collectAsStateWithLifecycle()
     val cameraError by cameraManager.cameraError.collectAsStateWithLifecycle()
     val selectedQuality by cameraManager.selectedQuality.collectAsStateWithLifecycle()
     val selectedFps by cameraManager.selectedFps.collectAsStateWithLifecycle()
@@ -110,8 +113,8 @@ fun CameraScreen(
     val supportedFpsForSelectedQuality by cameraManager.supportedFpsForSelectedQuality.collectAsStateWithLifecycle()
     val activeResolutionLabel by cameraManager.activeResolutionLabel.collectAsStateWithLifecycle()
     val hasAudioEnabled by cameraManager.hasAudioEnabled.collectAsStateWithLifecycle()
-    val zoomRatio by cameraManager.zoomRatio.collectAsStateWithLifecycle()
-    val currentZoomRatio by rememberUpdatedState(zoomRatio)
+    val zoomRatio = cameraManager.zoomRatio.collectAsStateWithLifecycle()
+    val zoomLabel by remember(zoomRatio) { derivedStateOf { String.format(Locale.US, "%.1fx", zoomRatio.value) } }
 
     val isExposureSupported by cameraManager.isExposureSupported.collectAsStateWithLifecycle()
     val exposureRange by cameraManager.exposureRange.collectAsStateWithLifecycle()
@@ -253,8 +256,8 @@ fun CameraScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(3f / 4f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, TwinFrameColors.HairlineBorder, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(1.dp, TwinFrameColors.HairlineBorder, RoundedCornerShape(24.dp))
                         .pointerInput(previewView) {
                             detectTapGestures { offset ->
                                 cameraManager.focusAtPoint(previewView, offset.x, offset.y)
@@ -265,7 +268,7 @@ fun CameraScreen(
                         .pointerInput(previewView) {
                             detectTransformGestures { _, _, zoom, _ ->
                                 if (zoom != 1f) {
-                                    cameraManager.setZoomRatio(currentZoomRatio * zoom)
+                                    cameraManager.setZoomRatio(cameraManager.zoomRatio.value * zoom)
                                     zoomEventId += 1
                                 }
                             }
@@ -329,10 +332,10 @@ fun CameraScreen(
                         Surface(
                             shape = CircleShape,
                             color = TwinFrameColors.SurfaceOverlay85,
-                            border = BorderStroke(0.5.dp, TwinFrameColors.HairlineBorder),
+                            border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
                         ) {
                             Text(
-                                text = String.format(Locale.US, "%.1fx", zoomRatio),
+                                text = zoomLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 12.sp,
                                     fontFeatureSettings = "tnum",
@@ -399,7 +402,7 @@ fun CameraScreen(
                         Surface(
                             shape = CircleShape,
                             color = Color(0xFF1C1C1E).copy(alpha = 0.88f),
-                            border = BorderStroke(0.5.dp, TwinFrameColors.HairlineBorder),
+                            border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
                         ) {
                             Text(
                                 text = photoConfirmationText.orEmpty(),
@@ -429,7 +432,7 @@ fun CameraScreen(
                 isRecording = isRecording,
                 isExporting = isExporting,
                 isCapturingPhoto = isCapturingPhoto,
-                durationSeconds = durationSeconds,
+                duration = cameraManager.recordingDurationSeconds,
                 onShutterClick = {
                     settingsExpanded = false
                     if (captureMode == CaptureMode.PHOTO) {
@@ -526,14 +529,11 @@ private fun TopCameraBar(
     onToggleAudio: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (captureMode == CaptureMode.VIDEO) {
             Surface(
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
                     .height(36.dp)
                     .clip(CircleShape)
                     .clickable(enabled = controlsEnabled, role = Role.Button) { onToggleSettings() },
@@ -541,15 +541,15 @@ private fun TopCameraBar(
                 color = if (settingsExpanded) {
                     Color.White.copy(alpha = 0.22f)
                 } else {
-                    Color.White.copy(alpha = if (controlsEnabled) 0.12f else 0.06f)
+                    TwinFrameColors.SurfaceOverlay75
                 },
                 border = BorderStroke(
                     1.dp,
-                    TwinFrameColors.HairlineBorder.copy(alpha = if (controlsEnabled) 0.35f else 0.15f),
+                    TwinFrameColors.HairlineBorder,
                 ),
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 11.dp, end = 8.dp),
+                    modifier = Modifier.padding(start = 8.dp, end = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -571,8 +571,6 @@ private fun TopCameraBar(
                     )
                 }
             }
-        } else {
-            Spacer(modifier = Modifier.width(36.dp))
         }
 
         OverlayModePillSelector(
@@ -583,14 +581,15 @@ private fun TopCameraBar(
         if (captureMode == CaptureMode.VIDEO) {
             Surface(
                 modifier = Modifier
+                    .align(Alignment.CenterEnd)
                     .size(36.dp)
                     .clip(CircleShape)
                     .clickable(enabled = controlsEnabled, role = Role.Switch) { onToggleAudio() },
                 shape = CircleShape,
-                color = Color.White.copy(alpha = if (controlsEnabled) 0.12f else 0.06f),
+                color = TwinFrameColors.SurfaceOverlay75,
                 border = BorderStroke(
                     1.dp,
-                    TwinFrameColors.HairlineBorder.copy(alpha = if (controlsEnabled) 0.35f else 0.15f),
+                    TwinFrameColors.HairlineBorder,
                 ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -606,8 +605,6 @@ private fun TopCameraBar(
                     )
                 }
             }
-        } else {
-            Spacer(modifier = Modifier.width(36.dp))
         }
     }
 }
@@ -644,7 +641,7 @@ private fun QualityFpsPopoverCard(
             ) {},
         shape = RoundedCornerShape(20.dp),
         color = PopoverSurfaceColor,
-        border = BorderStroke(0.5.dp, PopoverBorderColor),
+        border = BorderStroke(1.dp, PopoverBorderColor),
     ) {
         Column(
             modifier = Modifier
@@ -762,7 +759,7 @@ private fun OverlayModePillSelector(
     Surface(
         modifier = modifier.height(36.dp),
         shape = CircleShape,
-        color = Color.White.copy(alpha = 0.12f),
+        color = TwinFrameColors.SurfaceOverlay75,
         border = BorderStroke(1.dp, TwinFrameColors.HairlineBorder),
     ) {
         Row(
@@ -787,7 +784,7 @@ private fun OverlayModePillSelector(
                         .clip(CircleShape)
                         .background(bgColor)
                         .clickable(role = Role.Tab) { onModeSelected(mode) }
-                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -858,7 +855,7 @@ private fun BottomControlBar(
     isRecording: Boolean,
     isExporting: Boolean,
     isCapturingPhoto: Boolean,
-    durationSeconds: Long,
+    duration: StateFlow<Long>,
     onShutterClick: () -> Unit,
     onFlipCamera: () -> Unit,
     modifier: Modifier = Modifier,
@@ -879,7 +876,7 @@ private fun BottomControlBar(
             if (captureMode == CaptureMode.VIDEO) {
                 RecordingTimer(
                     isRecording = isRecording,
-                    durationSeconds = durationSeconds,
+                    duration = duration,
                     modifier = Modifier.width(76.dp),
                 )
             } else {
@@ -898,17 +895,19 @@ private fun BottomControlBar(
                 modifier = Modifier.width(76.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
+                var turns by remember { mutableIntStateOf(0) }
+                val flipAngle by animateFloatAsState(turns * 180f, tween(320), label = "flip")
                 val flipEnabled = !isRecording && !isExporting && !isCapturingPhoto
                 Surface(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = flipEnabled, role = Role.Button) { onFlipCamera() },
+                        .clickable(enabled = flipEnabled, role = Role.Button) { turns++; onFlipCamera() },
                     shape = CircleShape,
-                    color = Color.White.copy(alpha = if (flipEnabled) 0.12f else 0.05f),
+                    color = TwinFrameColors.SurfaceOverlay75,
                     border = BorderStroke(
                         1.dp,
-                        TwinFrameColors.HairlineBorder.copy(alpha = if (flipEnabled) 0.30f else 0.15f),
+                        TwinFrameColors.HairlineBorder,
                     ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -916,7 +915,7 @@ private fun BottomControlBar(
                             imageVector = Icons.Rounded.Cameraswitch,
                             contentDescription = "Flip Camera",
                             tint = TwinFrameColors.PrimaryText.copy(alpha = if (flipEnabled) 1f else 0.35f),
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = flipAngle },
                         )
                     }
                 }
@@ -928,9 +927,10 @@ private fun BottomControlBar(
 @Composable
 private fun RecordingTimer(
     isRecording: Boolean,
-    durationSeconds: Long,
+    duration: StateFlow<Long>,
     modifier: Modifier = Modifier,
 ) {
+    val durationSeconds by duration.collectAsStateWithLifecycle()
     val minutes = durationSeconds / 60L
     val seconds = durationSeconds % 60L
     val formatted = String.format(Locale.US, "%02d:%02d", minutes, seconds)
@@ -977,7 +977,7 @@ private fun ShutterButton(
             captureMode == CaptureMode.PHOTO && isCapturingPhoto -> 48.dp
             else -> 56.dp
         },
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = spring(),
         label = "shutterInnerSize",
     )
     val innerCorner by animateDpAsState(
@@ -992,8 +992,15 @@ private fun ShutterButton(
     )
 
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed || isCapturingPhoto) 0.91f else 1f,
+        spring(dampingRatio = 0.65f, stiffness = 480f),
+        label = "shutterPress",
+    )
     Box(
         modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .size(72.dp)
             .clip(CircleShape)
             .border(
@@ -1073,13 +1080,13 @@ private fun ExposureControlRail(
             Surface(
                 shape = CircleShape,
                 color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                border = BorderStroke(0.5.dp, TwinFrameColors.SecondaryText.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, TwinFrameColors.SecondaryText.copy(alpha = 0.45f)),
                 modifier = Modifier.pointerInput(Unit) {
                     detectTapGestures(onDoubleTap = { currentOnDoubleTapReset() })
                 },
             ) {
                 Text(
-                    text = formatEvReadout(exposureIndex, exposureStep),
+                    text = remember(exposureIndex, exposureStep) { formatEvReadout(exposureIndex, exposureStep) },
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 11.sp,
                         fontFeatureSettings = "tnum",
@@ -1142,7 +1149,7 @@ private fun ExposureControlRail(
                     .size(thumbSize),
                 shape = CircleShape,
                 color = Color(0xFF1C1C1E).copy(alpha = 0.80f),
-                border = BorderStroke(0.5.dp, TwinFrameColors.SecondaryText.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, TwinFrameColors.SecondaryText.copy(alpha = 0.45f)),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(

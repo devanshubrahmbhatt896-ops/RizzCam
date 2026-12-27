@@ -28,7 +28,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.roundToInt
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,8 +81,6 @@ class DualVideoExporter(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var exportJob: Job? = null
-    private var activeTransformer: Transformer? = null
-    private var activeTempFiles: List<File> = emptyList()
 
     /**
      * Sequentially exports [masterFile] to 16:9 landscape and 9:16 portrait MP4s and saves them
@@ -93,17 +91,17 @@ class DualVideoExporter(
         val timestamp = System.currentTimeMillis()
         val landscapeName = "TwinFrame_16x9_$timestamp.mp4"
         val portraitName = "TwinFrame_9x16_$timestamp.mp4"
-        val tempLandscape = File(context.cacheDir, landscapeName)
-        val tempPortrait = File(context.cacheDir, portraitName)
-        activeTempFiles = listOf(tempLandscape, tempPortrait)
+        _exportState.value = ExportState.Exporting(LABEL_LANDSCAPE, 0, 1)
 
         exportJob = scope.launch {
+            val tempLandscape = File(masterFile.parentFile, landscapeName)
+            val tempPortrait = File(masterFile.parentFile, portraitName)
+            var keepForRetry = false
             try {
-                if (!masterFile.exists() || masterFile.length() == 0L) {
-                    throw IOException("Master video file is missing or empty.")
-                }
-
                 val (displayWidth, displayHeight) = withContext(Dispatchers.IO) {
+                    if (!masterFile.exists() || masterFile.length() == 0L) {
+                        throw IOException("Master video file is missing or empty.")
+                    }
                     logVideoFileMetadata("Master 4:3", masterFile)
                     readOrientedDimensions(masterFile)
                 }
@@ -169,31 +167,32 @@ class DualVideoExporter(
                 // Save both outputs to MediaStore
                 val (landscapeUri, portraitUri) = withContext(Dispatchers.IO) {
                     val uri16x9 = saveVideoToMediaStore(tempLandscape, landscapeName)
-                    val uri9x16 = saveVideoToMediaStore(tempPortrait, portraitName)
-                    uri16x9 to uri9x16
+                    try {
+                        uri16x9 to saveVideoToMediaStore(tempPortrait, portraitName)
+                    } catch (e: Exception) {
+                        context.contentResolver.delete(uri16x9, null, null)
+                        throw e
+                    }
                 }
-
-                // Delete temp export files and master file only after both MediaStore saves succeed
-                withContext(Dispatchers.IO) {
-                    deleteQuietly(tempLandscape)
-                    deleteQuietly(tempPortrait)
-                    deleteQuietly(masterFile)
-                }
-                activeTempFiles = emptyList()
-
+                Log.i(TAG, "Published both outputs to Movies/TwinFrame")
                 _exportState.value = ExportState.Success(
                     landscapeUri = landscapeUri,
                     portraitUri = portraitUri,
                 )
             } catch (cancelled: CancellationException) {
-                deleteTempFilesQuietly()
                 throw cancelled
             } catch (e: Exception) {
-                deleteTempFilesQuietly()
+                keepForRetry = true
                 _exportState.value = ExportState.Error(
                     message = e.localizedMessage ?: "Export failed.",
                     masterFile = masterFile,
                 )
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    deleteQuietly(tempLandscape)
+                    deleteQuietly(tempPortrait)
+                    if (!keepForRetry) deleteQuietly(masterFile)
+                }
             }
         }
     }
@@ -209,6 +208,9 @@ class DualVideoExporter(
      * Resets the export state back to [ExportState.Idle].
      */
     fun resetToIdle() {
+        (_exportState.value as? ExportState.Error)?.let { error ->
+            scope.launch(Dispatchers.IO) { deleteQuietly(error.masterFile) }
+        }
         _exportState.value = ExportState.Idle
     }
 
@@ -216,32 +218,22 @@ class DualVideoExporter(
      * Cancels any active Media3 Transformer job, stops polling, and cleans up temp export files.
      */
     fun cancel() {
-        activeTransformer?.cancel()
-        activeTransformer = null
         exportJob?.cancel()
         exportJob = null
-        deleteTempFilesQuietly()
-        _exportState.value = ExportState.Idle
+        resetToIdle()
     }
 
     private fun selectOutputMimeType(outputWidth: Int, outputHeight: Int): String {
         return try {
             val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            val hevcEncoder = codecInfos.firstOrNull { info ->
-                info.isEncoder &&
-                    info.isHardwareAccelerated &&
-                    MimeTypes.VIDEO_H265 in info.supportedTypes
+            val supported = codecInfos.any { info ->
+                info.isEncoder && (if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated
+                    else !info.name.startsWith("OMX.google.")) &&
+                    MimeTypes.VIDEO_H265 in info.supportedTypes &&
+                    info.getCapabilitiesForType(MimeTypes.VIDEO_H265).videoCapabilities
+                        ?.isSizeSupported(outputWidth, outputHeight) == true
             }
-            val caps = hevcEncoder
-                ?.getCapabilitiesForType(MimeTypes.VIDEO_H265)
-                ?.videoCapabilities
-            val supportsSize = caps?.isSizeSupported(outputWidth, outputHeight) == true
-            Log.i(
-                TAG,
-                "HEVC export probe: encoder=${hevcEncoder?.name ?: "none"}, " +
-                    "target=${outputWidth}x${outputHeight}, supported=$supportsSize",
-            )
-            if (supportsSize) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
+            if (supported) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
         } catch (e: Exception) {
             Log.w(TAG, "HEVC capability probe failed; defaulting to H.264", e)
             MimeTypes.VIDEO_H264
@@ -255,11 +247,12 @@ class DualVideoExporter(
         cropPlan: CropPlan,
         onProgress: (Int) -> Unit,
     ) {
-        deleteQuietly(outputFile)
+        withContext(Dispatchers.IO) { deleteQuietly(outputFile) }
 
         val editedMediaItem = EditedMediaItem.Builder(
             MediaItem.fromUri(Uri.fromFile(masterFile)),
         )
+            // Leave AAC untouched so Transformer can transmux the original samples and timestamps.
             .setEffects(Effects(emptyList(), listOf(cropPlan.cropEffect)))
             .build()
 
@@ -268,7 +261,9 @@ class DualVideoExporter(
             maxOf(cropPlan.outputWidth, cropPlan.outputHeight) >= 1440 -> 30_000_000
             else -> 18_000_000
         }
-        val preferredMime = selectOutputMimeType(cropPlan.outputWidth, cropPlan.outputHeight)
+        val preferredMime = withContext(Dispatchers.IO) {
+            selectOutputMimeType(cropPlan.outputWidth, cropPlan.outputHeight)
+        }
         Log.i(
             TAG,
             "Starting $label export: mime=$preferredMime, input=${cropPlan.inputWidth}x${cropPlan.inputHeight}, " +
@@ -297,7 +292,7 @@ class DualVideoExporter(
                 return
             } catch (e: ExportException) {
                 Log.w(TAG, "$label $mime CBR export failed (${e.errorCodeName}); retrying with VBR", e)
-                deleteQuietly(outputFile)
+                withContext(Dispatchers.IO) { deleteQuietly(outputFile) }
                 try {
                     executeTransformerPass(
                         label = label,
@@ -312,7 +307,7 @@ class DualVideoExporter(
                 } catch (vbrError: ExportException) {
                     lastError = vbrError
                     Log.w(TAG, "$label $mime VBR export failed (${vbrError.errorCodeName})", vbrError)
-                    deleteQuietly(outputFile)
+                    withContext(Dispatchers.IO) { deleteQuietly(outputFile) }
                 }
             }
         }
@@ -361,7 +356,6 @@ class DualVideoExporter(
                                 composition: Composition,
                                 exportResult: ExportResult,
                             ) {
-                                activeTransformer = null
                                 Log.i(
                                     TAG,
                                     "Completed $label export: actualOutput=${exportResult.width}x${exportResult.height}, " +
@@ -378,7 +372,6 @@ class DualVideoExporter(
                                 exportResult: ExportResult,
                                 exportException: ExportException,
                             ) {
-                                activeTransformer = null
                                 if (continuation.isActive) {
                                     continuation.resumeWithException(exportException)
                                 }
@@ -388,11 +381,9 @@ class DualVideoExporter(
                     .build()
 
                 transformerRef = transformer
-                activeTransformer = transformer
 
                 continuation.invokeOnCancellation {
                     transformer.cancel()
-                    activeTransformer = null
                 }
 
                 transformer.start(editedMediaItem, outputFile.absolutePath)
@@ -422,7 +413,7 @@ class DualVideoExporter(
         val inputRatio = displayWidth.toFloat() / displayHeight.toFloat()
         return if (inputRatio < targetRatio) {
             val outW = roundDownEven(displayWidth)
-            val outH = roundDownEven((displayWidth / targetRatio).roundToInt())
+            val outH = roundDownEven((displayWidth / targetRatio).toInt())
             val scaleX = (outW.toFloat() / displayWidth.toFloat()).coerceIn(0.01f, 1f)
             val scaleY = (outH.toFloat() / displayHeight.toFloat()).coerceIn(0.01f, 1f)
             CropPlan(
@@ -437,7 +428,7 @@ class DualVideoExporter(
                 outputHeight = outH,
             )
         } else {
-            val outW = roundDownEven((displayHeight * targetRatio).roundToInt())
+            val outW = roundDownEven((displayHeight * targetRatio).toInt())
             val outH = roundDownEven(displayHeight)
             val scaleX = (outW.toFloat() / displayWidth.toFloat()).coerceIn(0.01f, 1f)
             val scaleY = (outH.toFloat() / displayHeight.toFloat()).coerceIn(0.01f, 1f)
@@ -489,10 +480,22 @@ class DualVideoExporter(
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
             val bitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            val extractor = android.media.MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+                for (index in 0 until extractor.trackCount) {
+                    val track = extractor.getTrackFormat(index)
+                    Log.i(TAG, "$label track=${track.getString("mime")} sampleRate=${if (track.containsKey("sample-rate")) track.getInteger("sample-rate") else 0} " +
+                        "bitrate=${if (track.containsKey("bitrate")) track.getInteger("bitrate") else 0} durationUs=${if (track.containsKey("durationUs")) track.getLong("durationUs") else 0}")
+                }
+            } finally {
+                extractor.release()
+            }
             val mimeType = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
             Log.i(
                 TAG,
-                "$label metadata: mime=$mimeType, resolution=${width}x${height}, rotation=$rotation, " +
+                "$label metadata: durationMs=$duration mimeType=$mimeType, resolution=${width}x${height}, rotation=$rotation, " +
                     "bitrate=${bitrate}bps, sizeBytes=${file.length()}",
             )
         } catch (e: Exception) {
@@ -540,11 +543,6 @@ class DualVideoExporter(
             resolver.delete(itemUri, null, null)
             throw e
         }
-    }
-
-    private fun deleteTempFilesQuietly() {
-        activeTempFiles.forEach(::deleteQuietly)
-        activeTempFiles = emptyList()
     }
 
     private fun deleteQuietly(file: File) {
