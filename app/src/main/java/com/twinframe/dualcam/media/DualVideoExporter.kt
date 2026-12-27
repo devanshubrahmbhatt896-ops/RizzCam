@@ -3,6 +3,7 @@ package com.twinframe.dualcam.media
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -11,6 +12,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
 import androidx.media3.transformer.Composition
@@ -222,6 +224,30 @@ class DualVideoExporter(
         _exportState.value = ExportState.Idle
     }
 
+    private fun selectOutputMimeType(outputWidth: Int, outputHeight: Int): String {
+        return try {
+            val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            val hevcEncoder = codecInfos.firstOrNull { info ->
+                info.isEncoder &&
+                    info.isHardwareAccelerated &&
+                    MimeTypes.VIDEO_H265 in info.supportedTypes
+            }
+            val caps = hevcEncoder
+                ?.getCapabilitiesForType(MimeTypes.VIDEO_H265)
+                ?.videoCapabilities
+            val supportsSize = caps?.isSizeSupported(outputWidth, outputHeight) == true
+            Log.i(
+                TAG,
+                "HEVC export probe: encoder=${hevcEncoder?.name ?: "none"}, " +
+                    "target=${outputWidth}x${outputHeight}, supported=$supportsSize",
+            )
+            if (supportsSize) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
+        } catch (e: Exception) {
+            Log.w(TAG, "HEVC capability probe failed; defaulting to H.264", e)
+            MimeTypes.VIDEO_H264
+        }
+    }
+
     private suspend fun runSingleTransform(
         label: String,
         masterFile: File,
@@ -242,40 +268,62 @@ class DualVideoExporter(
             maxOf(cropPlan.outputWidth, cropPlan.outputHeight) >= 1440 -> 30_000_000
             else -> 18_000_000
         }
+        val preferredMime = selectOutputMimeType(cropPlan.outputWidth, cropPlan.outputHeight)
         Log.i(
             TAG,
-            "Starting $label export: input=${cropPlan.inputWidth}x${cropPlan.inputHeight}, " +
+            "Starting $label export: mime=$preferredMime, input=${cropPlan.inputWidth}x${cropPlan.inputHeight}, " +
                 "crop=[L=${cropPlan.left}, R=${cropPlan.right}, B=${cropPlan.bottom}, T=${cropPlan.top}], " +
                 "expectedOutput=${cropPlan.outputWidth}x${cropPlan.outputHeight}, targetBitrate=$targetBitrate",
         )
 
-        try {
-            executeTransformerPass(
-                label = label,
-                editedMediaItem = editedMediaItem,
-                outputFile = outputFile,
-                targetBitrate = targetBitrate,
-                bitrateMode = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
-                onProgress = onProgress,
-            )
-        } catch (e: ExportException) {
-            Log.w(TAG, "$label CBR export failed (${e.errorCodeName}); retrying with VBR", e)
-            deleteQuietly(outputFile)
-            executeTransformerPass(
-                label = label,
-                editedMediaItem = editedMediaItem,
-                outputFile = outputFile,
-                targetBitrate = targetBitrate,
-                bitrateMode = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
-                onProgress = onProgress,
-            )
+        val mimeAttempts = if (preferredMime == MimeTypes.VIDEO_H265) {
+            listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264)
+        } else {
+            listOf(MimeTypes.VIDEO_H264)
         }
+
+        var lastError: ExportException? = null
+        for (mime in mimeAttempts) {
+            try {
+                executeTransformerPass(
+                    label = label,
+                    editedMediaItem = editedMediaItem,
+                    outputFile = outputFile,
+                    videoMimeType = mime,
+                    targetBitrate = targetBitrate,
+                    bitrateMode = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
+                    onProgress = onProgress,
+                )
+                return
+            } catch (e: ExportException) {
+                Log.w(TAG, "$label $mime CBR export failed (${e.errorCodeName}); retrying with VBR", e)
+                deleteQuietly(outputFile)
+                try {
+                    executeTransformerPass(
+                        label = label,
+                        editedMediaItem = editedMediaItem,
+                        outputFile = outputFile,
+                        videoMimeType = mime,
+                        targetBitrate = targetBitrate,
+                        bitrateMode = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
+                        onProgress = onProgress,
+                    )
+                    return
+                } catch (vbrError: ExportException) {
+                    lastError = vbrError
+                    Log.w(TAG, "$label $mime VBR export failed (${vbrError.errorCodeName})", vbrError)
+                    deleteQuietly(outputFile)
+                }
+            }
+        }
+        throw lastError ?: IOException("Export failed for $label.")
     }
 
     private suspend fun executeTransformerPass(
         label: String,
         editedMediaItem: EditedMediaItem,
         outputFile: File,
+        videoMimeType: String,
         targetBitrate: Int,
         bitrateMode: Int,
         onProgress: (Int) -> Unit,
@@ -305,6 +353,7 @@ class DualVideoExporter(
             suspendCancellableCoroutine { continuation ->
                 val transformer = Transformer.Builder(context)
                     .setLooper(Looper.getMainLooper())
+                    .setVideoMimeType(videoMimeType)
                     .setEncoderFactory(encoderFactory)
                     .addListener(
                         object : Transformer.Listener {
@@ -440,9 +489,10 @@ class DualVideoExporter(
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
             val bitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+            val mimeType = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
             Log.i(
                 TAG,
-                "$label metadata: resolution=${width}x${height}, rotation=$rotation, " +
+                "$label metadata: mime=$mimeType, resolution=${width}x${height}, rotation=$rotation, " +
                     "bitrate=${bitrate}bps, sizeBytes=${file.length()}",
             )
         } catch (e: Exception) {

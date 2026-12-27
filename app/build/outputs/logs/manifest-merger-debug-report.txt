@@ -1,9 +1,9 @@
 -- Merging decision tree log ---
 manifest
-ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-31:12
-INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-31:12
-INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-31:12
-INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-31:12
+ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-33:12
+INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-33:12
+INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-33:12
+INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:2:1-33:12
 MERGED from [androidx.camera:camera-camera2-pipe:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\7fb6ac3df71c42256cb117992d6fe964\transformed\camera-camera2-pipe-1.7.0\AndroidManifest.xml:2:1-7:12
 MERGED from [androidx.camera:camera-common:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\21a6a32dfc770cf24295bdec56e35a45\transformed\camera-common-1.7.0\AndroidManifest.xml:2:1-7:12
 MERGED from [androidx.camera:camera-video:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\ffb3c0010c5d0e6b3de9439825d373bb\transformed\camera-video-1.7.0\AndroidManifest.xml:2:1-7:12
@@ -126,8 +126,8 @@ ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:10:5-12:38
 	android:name
 		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:11:9-65
 application
-ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:14:5-29:19
-INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:14:5-29:19
+ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:14:5-31:19
+INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml:14:5-31:19
 MERGED from [androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:23:5-34:19
 MERGED from [androidx.camera:camera-camera2:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\4436c6fe569c22922a365efaa73741c4\transformed\camera-camera2-1.7.0\AndroidManifest.xml:23:5-34:19
 MERGED from [androidx.camera:camera-core:1.7.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\fb5774d895e91dd8a3bd2e7c564632c6\transformed\camera-core-1.7.0\AndroidManifest.xml:23:5-34:19
@@ -153,33 +153,37 @@ MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.1] C:\Users\De
 	android:appComponentFactory
 		ADDED from [androidx.core:core:1.17.0] C:\Users\Devanshu\.gradle\caches\9.6.0\transforms\1f46770524a406c89878a479a6d89627\transformed\core-1.17.0\AndroidManifest.xml:28:18-86
 	android:supportsRtl
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:17:9-35
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:19:9-35
 	android:label
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:16:9-41
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:18:9-41
+	android:roundIcon
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:17:9-54
+	android:icon
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:16:9-43
 	android:allowBackup
 		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:15:9-35
 	android:theme
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:18:9-47
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:20:9-47
 activity#com.twinframe.dualcam.MainActivity
-ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:19:9-28:20
+ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:21:9-30:20
 	android:screenOrientation
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:22:13-49
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:24:13-49
 	android:exported
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:21:13-36
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:23:13-36
 	android:theme
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:23:13-51
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:25:13-51
 	android:name
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:20:13-41
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:22:13-41
 intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
-ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:24:13-27:29
+ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:26:13-29:29
 action#android.intent.action.MAIN
-ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:25:17-69
+ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:27:17-69
 	android:name
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:25:25-66
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:27:25-66
 category#android.intent.category.LAUNCHER
-ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:26:17-77
+ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:28:17-77
 	android:name
-		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:26:27-74
+		ADDED from D:\TwinFrame\app\src\main\AndroidManifest.xml:28:27-74
 uses-sdk
 INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml reason: use-sdk injection requested
 INJECTED from D:\TwinFrame\app\src\main\AndroidManifest.xml

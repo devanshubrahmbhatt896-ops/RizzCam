@@ -44,6 +44,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import androidx.media3.common.MimeTypes
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -300,39 +301,64 @@ class CameraManager(
         }
     }
 
-    private val encoderCapabilities: MediaCodecInfo.VideoCapabilities? by lazy {
-        findHardwareAvcEncoderCapabilities()
+    private val hevcEncoderInfo: Pair<String, MediaCodecInfo.VideoCapabilities>? by lazy {
+        findHardwareEncoderCapabilities(MimeTypes.VIDEO_H265)?.also { (name, caps) ->
+            val supports4k4x3 = caps.isSizeSupported(3264, 2448)
+            Log.i(
+                TAG,
+                "HEVC encoder=$name, widths=${caps.supportedWidths}, heights=${caps.supportedHeights}, supports3264x2448=$supports4k4x3",
+            )
+        } ?: run {
+            Log.i(TAG, "HEVC encoder=none (falling back to AVC)")
+            null
+        }
     }
 
-    private fun findHardwareAvcEncoderCapabilities(): MediaCodecInfo.VideoCapabilities? {
+    private val avcEncoderInfo: Pair<String, MediaCodecInfo.VideoCapabilities>? by lazy {
+        findHardwareEncoderCapabilities(MimeTypes.VIDEO_H264)?.also { (name, caps) ->
+            Log.i(
+                TAG,
+                "AVC encoder=$name, widths=${caps.supportedWidths}, heights=${caps.supportedHeights}",
+            )
+        }
+    }
+
+    private val activeVideoMimeType: String
+        get() = if (hevcEncoderInfo != null) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
+
+    private fun findHardwareEncoderCapabilities(
+        mimeType: String,
+    ): Pair<String, MediaCodecInfo.VideoCapabilities>? {
         return try {
             val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             val hardwareEncoder = codecInfos.firstOrNull { info ->
                 info.isEncoder &&
                     info.isHardwareAccelerated &&
-                    MediaFormat.MIMETYPE_VIDEO_AVC in info.supportedTypes
+                    mimeType in info.supportedTypes
             } ?: codecInfos.firstOrNull { info ->
-                info.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in info.supportedTypes
+                info.isEncoder && mimeType in info.supportedTypes
             }
             val caps = hardwareEncoder
-                ?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                ?.getCapabilitiesForType(mimeType)
                 ?.videoCapabilities
-            if (caps != null) {
-                Log.i(
-                    TAG,
-                    "AVC encoder=${hardwareEncoder.name}, widths=${caps.supportedWidths}, heights=${caps.supportedHeights}",
-                )
+            if (hardwareEncoder != null && caps != null) {
+                hardwareEncoder.name to caps
+            } else {
+                null
             }
-            caps
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to query AVC encoder capabilities", e)
+            Log.w(TAG, "Unable to query $mimeType encoder capabilities", e)
             null
         }
     }
 
     private fun isEncoderSizeSupported(width: Int, height: Int): Boolean {
-        val caps = encoderCapabilities ?: return true
-        return caps.isSizeSupported(width, height)
+        val hevcCaps = hevcEncoderInfo?.second
+        if (hevcCaps != null) {
+            return hevcCaps.isSizeSupported(width, height)
+        }
+        val avcCaps = avcEncoderInfo?.second ?: return true
+        return avcCaps.isSizeSupported(width, height)
     }
 
     private fun query4x3StreamSizes(lensFacing: Int): List<Size> {
@@ -499,6 +525,7 @@ class CameraManager(
     ): VideoCapture<Recorder> {
         val recorder = Recorder.Builder()
             .setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES)
+            .setVideoMimeType(activeVideoMimeType)
             .setAspectRatio(AspectRatio.RATIO_4_3)
             .setTargetVideoEncodingBitRate(quality.targetBitrate)
             .build()
@@ -599,7 +626,8 @@ class CameraManager(
         val photoRes = photoCapture?.resolutionInfo?.resolution?.let { "${it.width}x${it.height}" } ?: "unbound"
         Log.i(
             TAG,
-            "Bound $lensName: mode=${_captureMode.value}, quality=${quality.label}, fps=${fps.fps}, " +
+            "Bound $lensName: mode=${_captureMode.value}, mime=$activeVideoMimeType, " +
+                "quality=${quality.label}, fps=${fps.fps}, " +
                 "actual4x3Resolution=$resolvedLabel, photo4x3Resolution=$photoRes, " +
                 "defaultProfileResolution=$defaultProfileRes, " +
                 "targetBitrate=${capture?.output?.targetVideoEncodingBitRate ?: 0}, " +
