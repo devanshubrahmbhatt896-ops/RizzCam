@@ -14,7 +14,6 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.Crop
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -24,10 +23,16 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.twinframe.dualcam.core.reframe.CropCenter
+import com.twinframe.dualcam.core.reframe.CropSize
+import com.twinframe.dualcam.core.reframe.FrameFormat
+import com.twinframe.dualcam.core.reframe.FrameGeometry
+import com.twinframe.dualcam.core.reframe.ReframePath
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.pow
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,8 +49,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
+/** One video to cut out of the master: its shape, its size, and where the crop was over time. */
+data class FrameExport(
+    val format: FrameFormat,
+    val size: CropSize,
+    val path: ReframePath = ReframePath.fixed(CropCenter.Middle),
+)
+
+data class ExportRequest(val masterFile: File, val frames: List<FrameExport>)
+
+data class ExportedVideo(val format: FrameFormat, val uri: Uri)
+
 /**
- * Represents the lifecycle of the sequential 16:9 and 9:16 dual-export pipeline.
+ * Represents the lifecycle of the sequential export pipeline.
  */
 sealed class ExportState {
     object Idle : ExportState()
@@ -54,23 +70,20 @@ sealed class ExportState {
         val currentLabel: String,
         val progressPercent: Int,
         val stepIndex: Int,
-        val totalSteps: Int = 2,
+        val totalSteps: Int,
     ) : ExportState()
 
-    data class Success(
-        val landscapeUri: Uri,
-        val portraitUri: Uri,
-    ) : ExportState()
+    data class Success(val videos: List<ExportedVideo>) : ExportState()
 
     data class Error(
         val message: String,
-        val masterFile: File,
+        val request: ExportRequest,
     ) : ExportState()
 }
 
 /**
- * Crops a single 4:3 master MP4 sequentially into 16:9 landscape and 9:16 portrait MP4s
- * using hardware-accelerated AndroidX Media3 Transformer, then saves both to MediaStore.
+ * Cuts each requested frame out of a single master MP4 with hardware-accelerated AndroidX Media3
+ * Transformer, one after the other, then saves them to MediaStore.
  */
 @OptIn(UnstableApi::class)
 class DualVideoExporter(
@@ -83,114 +96,76 @@ class DualVideoExporter(
     private var exportJob: Job? = null
 
     /**
-     * Sequentially exports [masterFile] to 16:9 landscape and 9:16 portrait MP4s and saves them
-     * to `Movies/RizzCam`.
+     * Exports every frame in [request] and saves them to `Movies/RizzCam`. Either all of them are
+     * saved or, if one fails, none.
      */
-    fun exportBoth(masterFile: File) {
+    fun export(request: ExportRequest) {
+        require(request.frames.isNotEmpty()) { "Nothing to export." }
         exportJob?.cancel()
+        val masterFile = request.masterFile
         val timestamp = System.currentTimeMillis()
-        val landscapeName = "RizzCam_16x9_$timestamp.mp4"
-        val portraitName = "RizzCam_9x16_$timestamp.mp4"
-        _exportState.value = ExportState.Exporting(LABEL_LANDSCAPE, 0, 1)
+        val steps = request.frames.map { it to "RizzCam_${it.format.fileTag}_$timestamp.mp4" }
+
+        fun report(step: Int, stepProgress: Int) {
+            _exportState.value = ExportState.Exporting(
+                currentLabel = "Exporting ${steps[step].first.format.title}...",
+                progressPercent = ((step * 100 + stepProgress.coerceIn(0, 100)) / steps.size),
+                stepIndex = step + 1,
+                totalSteps = steps.size,
+            )
+        }
+        report(0, 0)
 
         exportJob = scope.launch {
-            val tempLandscape = File(masterFile.parentFile, landscapeName)
-            val tempPortrait = File(masterFile.parentFile, portraitName)
+            val temporary = steps.map { (_, name) -> File(masterFile.parentFile, name) }
             var keepForRetry = false
             try {
-                val (displayWidth, displayHeight) = withContext(Dispatchers.IO) {
+                val master = withContext(Dispatchers.IO) {
                     if (!masterFile.exists() || masterFile.length() == 0L) {
                         throw IOException("Master video file is missing or empty.")
                     }
-                    logVideoFileMetadata("Master 4:3", masterFile)
-                    readOrientedDimensions(masterFile)
+                    logVideoFileMetadata("Master", masterFile)
+                    readMasterInfo(masterFile)
                 }
 
-                val landscapePlan = computeCropPlan(
-                    displayWidth = displayWidth,
-                    displayHeight = displayHeight,
-                    targetRatio = RATIO_16_9,
-                )
-                val portraitPlan = computeCropPlan(
-                    displayWidth = displayWidth,
-                    displayHeight = displayHeight,
-                    targetRatio = RATIO_9_16,
-                )
-
-                // Step 1: 16:9 Landscape (0..50%)
-                _exportState.value = ExportState.Exporting(
-                    currentLabel = LABEL_LANDSCAPE,
-                    progressPercent = 0,
-                    stepIndex = 1,
-                )
-                runSingleTransform(
-                    label = "16:9",
-                    masterFile = masterFile,
-                    outputFile = tempLandscape,
-                    cropPlan = landscapePlan,
-                    onProgress = { stepProgress ->
-                        val mapped = (stepProgress * 0.5f).toInt().coerceIn(0, 50)
-                        _exportState.value = ExportState.Exporting(
-                            currentLabel = LABEL_LANDSCAPE,
-                            progressPercent = mapped,
-                            stepIndex = 1,
-                        )
-                    },
-                )
-
-                // Step 2: 9:16 Portrait (50..100%)
-                _exportState.value = ExportState.Exporting(
-                    currentLabel = LABEL_PORTRAIT,
-                    progressPercent = 50,
-                    stepIndex = 2,
-                )
-                runSingleTransform(
-                    label = "9:16",
-                    masterFile = masterFile,
-                    outputFile = tempPortrait,
-                    cropPlan = portraitPlan,
-                    onProgress = { stepProgress ->
-                        val mapped = (50 + stepProgress * 0.5f).toInt().coerceIn(50, 100)
-                        _exportState.value = ExportState.Exporting(
-                            currentLabel = LABEL_PORTRAIT,
-                            progressPercent = mapped,
-                            stepIndex = 2,
-                        )
-                    },
-                )
-
-                withContext(Dispatchers.IO) {
-                    logVideoFileMetadata("Exported 16:9", tempLandscape)
-                    logVideoFileMetadata("Exported 9:16", tempPortrait)
+                steps.forEachIndexed { index, (frame, _) ->
+                    report(index, 0)
+                    runSingleTransform(
+                        label = frame.format.label,
+                        masterFile = masterFile,
+                        outputFile = temporary[index],
+                        master = master,
+                        frame = frame,
+                        onProgress = { report(index, it) },
+                    )
+                    withContext(Dispatchers.IO) { logVideoFileMetadata("Exported ${frame.format.label}", temporary[index]) }
                 }
 
-                // Save both outputs to MediaStore
-                val (landscapeUri, portraitUri) = withContext(Dispatchers.IO) {
-                    val uri16x9 = saveVideoToMediaStore(tempLandscape, landscapeName)
+                val videos = withContext(Dispatchers.IO) {
+                    val saved = mutableListOf<ExportedVideo>()
                     try {
-                        uri16x9 to saveVideoToMediaStore(tempPortrait, portraitName)
+                        steps.forEachIndexed { index, (frame, name) ->
+                            saved += ExportedVideo(frame.format, saveVideoToMediaStore(temporary[index], name))
+                        }
+                        saved
                     } catch (e: Exception) {
-                        context.contentResolver.delete(uri16x9, null, null)
+                        saved.forEach { context.contentResolver.delete(it.uri, null, null) }
                         throw e
                     }
                 }
-                Log.i(TAG, "Published both outputs to Movies/RizzCam")
-                _exportState.value = ExportState.Success(
-                    landscapeUri = landscapeUri,
-                    portraitUri = portraitUri,
-                )
+                Log.i(TAG, "Published ${videos.size} video(s) to Movies/RizzCam")
+                _exportState.value = ExportState.Success(videos)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 keepForRetry = true
                 _exportState.value = ExportState.Error(
                     message = e.localizedMessage ?: "Export failed.",
-                    masterFile = masterFile,
+                    request = request,
                 )
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    deleteQuietly(tempLandscape)
-                    deleteQuietly(tempPortrait)
+                    temporary.forEach(::deleteQuietly)
                     if (!keepForRetry) deleteQuietly(masterFile)
                 }
             }
@@ -198,18 +173,11 @@ class DualVideoExporter(
     }
 
     /**
-     * Retries exporting the preserved [masterFile].
-     */
-    fun retryExport(masterFile: File) {
-        exportBoth(masterFile)
-    }
-
-    /**
      * Resets the export state back to [ExportState.Idle].
      */
     fun resetToIdle() {
         (_exportState.value as? ExportState.Error)?.let { error ->
-            scope.launch(Dispatchers.IO) { deleteQuietly(error.masterFile) }
+            scope.launch(Dispatchers.IO) { deleteQuietly(error.request.masterFile) }
         }
         _exportState.value = ExportState.Idle
     }
@@ -244,7 +212,8 @@ class DualVideoExporter(
         label: String,
         masterFile: File,
         outputFile: File,
-        cropPlan: CropPlan,
+        master: MasterInfo,
+        frame: FrameExport,
         onProgress: (Int) -> Unit,
     ) {
         withContext(Dispatchers.IO) { deleteQuietly(outputFile) }
@@ -253,22 +222,24 @@ class DualVideoExporter(
             MediaItem.fromUri(Uri.fromFile(masterFile)),
         )
             // Leave AAC untouched so Transformer can transmux the original samples and timestamps.
-            .setEffects(Effects(emptyList(), listOf(cropPlan.cropEffect)))
+            .setEffects(Effects(emptyList(), listOf(ReframeEffect(frame.size, frame.path))))
             .build()
 
-        val targetBitrate = when {
-            maxOf(cropPlan.outputWidth, cropPlan.outputHeight) >= 2160 -> 50_000_000
-            maxOf(cropPlan.outputWidth, cropPlan.outputHeight) >= 1440 -> 30_000_000
+        val (outputWidth, outputHeight) = FrameGeometry.outputPixels(master.width, master.height, frame.size)
+        val bitrateAt30 = when {
+            maxOf(outputWidth, outputHeight) >= 3840 -> 70_000_000
+            maxOf(outputWidth, outputHeight) >= 2160 -> 50_000_000
+            maxOf(outputWidth, outputHeight) >= 1440 -> 30_000_000
             else -> 18_000_000
         }
+        val targetBitrate = (bitrateAt30 * (master.frameRate / 30.0).coerceIn(1.0, 8.0).pow(0.6)).toInt()
         val preferredMime = withContext(Dispatchers.IO) {
-            selectOutputMimeType(cropPlan.outputWidth, cropPlan.outputHeight)
+            selectOutputMimeType(outputWidth, outputHeight)
         }
         Log.i(
             TAG,
-            "Starting $label export: mime=$preferredMime, input=${cropPlan.inputWidth}x${cropPlan.inputHeight}, " +
-                "crop=[L=${cropPlan.left}, R=${cropPlan.right}, B=${cropPlan.bottom}, T=${cropPlan.top}], " +
-                "expectedOutput=${cropPlan.outputWidth}x${cropPlan.outputHeight}, targetBitrate=$targetBitrate",
+            "Starting $label export: mime=$preferredMime, input=${master.width}x${master.height}@${master.frameRate}, " +
+                "moving=${!frame.path.isStationary}, expectedOutput=${outputWidth}x$outputHeight, targetBitrate=$targetBitrate",
         )
 
         val mimeAttempts = if (preferredMime == MimeTypes.VIDEO_H265) {
@@ -393,79 +364,30 @@ class DualVideoExporter(
         }
     }
 
-    private data class CropPlan(
-        val inputWidth: Int,
-        val inputHeight: Int,
-        val left: Float,
-        val right: Float,
-        val bottom: Float,
-        val top: Float,
-        val cropEffect: Crop,
-        val outputWidth: Int,
-        val outputHeight: Int,
-    )
+    /** Upright dimensions and average frame rate of the recorded master. */
+    private class MasterInfo(val width: Int, val height: Int, val frameRate: Double)
 
-    private fun computeCropPlan(
-        displayWidth: Int,
-        displayHeight: Int,
-        targetRatio: Float,
-    ): CropPlan {
-        val inputRatio = displayWidth.toFloat() / displayHeight.toFloat()
-        return if (inputRatio < targetRatio) {
-            val outW = roundDownEven(displayWidth)
-            val outH = roundDownEven((displayWidth / targetRatio).toInt())
-            val scaleX = (outW.toFloat() / displayWidth.toFloat()).coerceIn(0.01f, 1f)
-            val scaleY = (outH.toFloat() / displayHeight.toFloat()).coerceIn(0.01f, 1f)
-            CropPlan(
-                inputWidth = displayWidth,
-                inputHeight = displayHeight,
-                left = -scaleX,
-                right = scaleX,
-                bottom = -scaleY,
-                top = scaleY,
-                cropEffect = Crop(-scaleX, scaleX, -scaleY, scaleY),
-                outputWidth = outW,
-                outputHeight = outH,
-            )
-        } else {
-            val outW = roundDownEven((displayHeight * targetRatio).toInt())
-            val outH = roundDownEven(displayHeight)
-            val scaleX = (outW.toFloat() / displayWidth.toFloat()).coerceIn(0.01f, 1f)
-            val scaleY = (outH.toFloat() / displayHeight.toFloat()).coerceIn(0.01f, 1f)
-            CropPlan(
-                inputWidth = displayWidth,
-                inputHeight = displayHeight,
-                left = -scaleX,
-                right = scaleX,
-                bottom = -scaleY,
-                top = scaleY,
-                cropEffect = Crop(-scaleX, scaleX, -scaleY, scaleY),
-                outputWidth = outW,
-                outputHeight = outH,
-            )
-        }
-    }
-
-    private fun roundDownEven(value: Int): Int = (value and 1.inv()).coerceAtLeast(2)
-
-    private fun readOrientedDimensions(file: File): Pair<Int, Int> {
+    private fun readMasterInfo(file: File): MasterInfo {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                ?.toIntOrNull()
+            fun number(key: Int) = retriever.extractMetadata(key)?.toIntOrNull()
+            val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
                 ?: throw IOException("Unable to read video width.")
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                ?.toIntOrNull()
+            val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                 ?: throw IOException("Unable to read video height.")
-            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                ?.toIntOrNull()
-                ?: 0
-
-            if (rotation == 90 || rotation == 270) {
-                height to width
+            val rotation = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0
+            val durationMs = number(MediaMetadataRetriever.METADATA_KEY_DURATION) ?: 0
+            val frames = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) ?: 0
             } else {
-                width to height
+                0
+            }
+            val frameRate = if (frames > 0 && durationMs > 0) frames * 1000.0 / durationMs else 30.0
+            if (rotation == 90 || rotation == 270) {
+                MasterInfo(height, width, frameRate)
+            } else {
+                MasterInfo(width, height, frameRate)
             }
         } finally {
             retriever.release()
@@ -553,10 +475,6 @@ class DualVideoExporter(
 
     companion object {
         private const val TAG = "DualVideoExporter"
-        private const val RATIO_16_9 = 16f / 9f
-        private const val RATIO_9_16 = 9f / 16f
         private const val PROGRESS_POLL_INTERVAL_MS = 150L
-        private const val LABEL_LANDSCAPE = "Exporting 16:9 Landscape..."
-        private const val LABEL_PORTRAIT = "Exporting 9:16 Portrait..."
     }
 }

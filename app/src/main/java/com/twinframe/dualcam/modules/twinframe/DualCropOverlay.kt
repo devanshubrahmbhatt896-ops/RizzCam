@@ -20,20 +20,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.twinframe.dualcam.core.reframe.FrameFormat
+import com.twinframe.dualcam.core.reframe.FrameGeometry
 import com.twinframe.dualcam.ui.theme.RizzCamColors
 
-enum class OverlayMode(val label: String) {
-    BOTH("Both"),
-    LANDSCAPE_16_9("16:9"),
-    PORTRAIT_9_16("9:16"),
+/** What gets recorded: both formats from the centre, or one format from the movable glass window. */
+enum class OverlayMode(val label: String, val format: FrameFormat?) {
+    BOTH("Both", null),
+    LANDSCAPE_16_9("16:9", FrameFormat.LANDSCAPE),
+    PORTRAIT_9_16("9:16", FrameFormat.PORTRAIT),
 }
 
 /**
- * Draws 16:9 landscape and 9:16 portrait crop guides directly over the 4:3 preview bounds.
+ * Draws the centred 16:9 and 9:16 crop guides directly over the preview, whatever its shape.
  */
 @Composable
 fun DualCropOverlay(
-    mode: OverlayMode,
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -53,25 +55,8 @@ fun DualCropOverlay(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // Landscape 16:9 crop: spans full width, centered vertically
-        val h16x9 = w * (9f / 16f)
-        val top16x9 = (h - h16x9) / 2f
-        val landscapeRect = Rect(
-            left = 0f,
-            top = top16x9,
-            right = w,
-            bottom = top16x9 + h16x9,
-        )
-
-        // Portrait 9:16 crop: spans full height, centered horizontally
-        val w9x16 = h * (9f / 16f)
-        val left9x16 = (w - w9x16) / 2f
-        val portraitRect = Rect(
-            left = left9x16,
-            top = 0f,
-            right = left9x16 + w9x16,
-            bottom = h,
-        )
+        val landscapeRect = centredCrop(FrameFormat.LANDSCAPE)
+        val portraitRect = centredCrop(FrameFormat.PORTRAIT)
 
         // Safe zone: intersection of both frames
         val safeZoneRect = Rect(
@@ -84,52 +69,43 @@ fun DualCropOverlay(
         val fullPath = Path().apply {
             addRect(Rect(0f, 0f, w, h))
         }
-        val activePath = when (mode) {
-            OverlayMode.BOTH -> Path.combine(
-                PathOperation.Union,
-                Path().apply { addRect(landscapeRect) },
-                Path().apply { addRect(portraitRect) },
-            )
-            OverlayMode.LANDSCAPE_16_9 -> Path().apply { addRect(landscapeRect) }
-            OverlayMode.PORTRAIT_9_16 -> Path().apply { addRect(portraitRect) }
-        }
+        val activePath = Path.combine(
+            PathOperation.Union,
+            Path().apply { addRect(landscapeRect) },
+            Path().apply { addRect(portraitRect) },
+        )
         val scrimPath = Path.combine(PathOperation.Difference, fullPath, activePath)
         drawPath(path = scrimPath, color = scrimColor)
 
         val strokeWidth = 0.55.dp.toPx()
+        drawCropFrame(landscapeRect, borderColor, strokeWidth)
+        drawCropFrame(portraitRect, borderColor, strokeWidth)
 
-        when (mode) {
-            OverlayMode.LANDSCAPE_16_9 -> {
-                drawCropFrame(landscapeRect, borderColor, strokeWidth)
-            }
-            OverlayMode.PORTRAIT_9_16 -> {
-                drawCropFrame(portraitRect, borderColor, strokeWidth)
-            }
-            OverlayMode.BOTH -> {
-                drawCropFrame(landscapeRect, borderColor, strokeWidth)
-                drawCropFrame(portraitRect, borderColor, strokeWidth)
+        val tickLength = 10.dp.toPx()
+        val tickStroke = 1.dp.toPx()
+        drawCornerTicks(landscapeRect, tickLength, tickColor, tickStroke)
+        drawCornerTicks(portraitRect, tickLength, tickColor, tickStroke)
+        drawCornerTicks(safeZoneRect, tickLength * 0.7f, tickColor.copy(alpha = 0.65f), strokeWidth)
 
-                val tickLength = 10.dp.toPx()
-                val tickStroke = 1.dp.toPx()
-                drawCornerTicks(landscapeRect, tickLength, tickColor, tickStroke)
-                drawCornerTicks(portraitRect, tickLength, tickColor, tickStroke)
-                drawCornerTicks(safeZoneRect, tickLength * 0.7f, tickColor.copy(alpha = 0.65f), strokeWidth)
-
-                drawEdgeLabel(
-                    textMeasurer = textMeasurer,
-                    text = "16:9",
-                    style = labelStyle,
-                    topLeft = Offset(8.dp.toPx(), landscapeRect.top + 6.dp.toPx()),
-                )
-                drawEdgeLabel(
-                    textMeasurer = textMeasurer,
-                    text = "9:16",
-                    style = labelStyle,
-                    topLeft = Offset(portraitRect.left + 8.dp.toPx(), 8.dp.toPx()),
-                )
-            }
-        }
+        drawEdgeLabel(
+            textMeasurer = textMeasurer,
+            text = "16:9",
+            style = labelStyle,
+            topLeft = Offset(8.dp.toPx(), landscapeRect.top + 6.dp.toPx()),
+        )
+        drawEdgeLabel(
+            textMeasurer = textMeasurer,
+            text = "9:16",
+            style = labelStyle,
+            topLeft = Offset(portraitRect.left + 8.dp.toPx(), 8.dp.toPx()),
+        )
     }
+}
+
+private fun DrawScope.centredCrop(format: FrameFormat): Rect {
+    val crop = FrameGeometry.cropSize(size.width / size.height, format)
+    val cropSize = Size(size.width * crop.width, size.height * crop.height)
+    return Rect(Offset(center.x - cropSize.width / 2f, center.y - cropSize.height / 2f), cropSize)
 }
 
 private fun DrawScope.drawCropFrame(

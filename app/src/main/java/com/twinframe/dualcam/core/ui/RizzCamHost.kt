@@ -95,9 +95,7 @@ private fun TwinFrameModuleHost(
     TwinFrameCameraScreen(
         modifier = modifier,
         isExporting = exportState is ExportState.Exporting,
-        onVideoFinalized = { masterFile ->
-            exporter.exportBoth(masterFile)
-        },
+        onVideoFinalized = exporter::export,
         onOpenCameraSwitcher = onOpenCameraSwitcher,
     )
 
@@ -105,7 +103,7 @@ private fun TwinFrameModuleHost(
         ExportSheet(
             state = exportState,
             onCancel = { exporter.cancel() },
-            onRetry = { masterFile -> exporter.retryExport(masterFile) },
+            onRetry = exporter::export,
             onDismiss = { exporter.resetToIdle() },
         )
     }
