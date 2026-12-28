@@ -43,14 +43,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.twinframe.dualcam.modules.twinframe.media.ExportRequest
 import com.twinframe.dualcam.modules.twinframe.media.ExportState
 import com.twinframe.dualcam.ui.theme.RizzCamColors
-import java.io.File
 
 private val SheetSurfaceColor = Color(0xFF1C1C1E)
 
 /**
- * Modal bottom sheet presenting dual-export progress, saved 16:9 / 9:16 share actions,
+ * Modal bottom sheet presenting export progress, a share action per saved video,
  * and retry/discard controls on error.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,7 +58,7 @@ private val SheetSurfaceColor = Color(0xFF1C1C1E)
 fun ExportSheet(
     state: ExportState,
     onCancel: () -> Unit,
-    onRetry: (File) -> Unit,
+    onRetry: (ExportRequest) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -98,7 +98,7 @@ fun ExportSheet(
             )
             is ExportState.Error -> ErrorContent(
                 state = state,
-                onRetry = { onRetry(state.masterFile) },
+                onRetry = { onRetry(state.request) },
                 onDiscard = onDismiss,
             )
         }
@@ -206,7 +206,7 @@ private fun SuccessContent(
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Both videos saved",
+                    text = if (state.videos.size > 1) "Both videos saved" else "Video saved",
                     style = MaterialTheme.typography.titleMedium,
                     color = RizzCamColors.PrimaryText,
                 )
@@ -220,17 +220,14 @@ private fun SuccessContent(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        ExportOutputRow(
-            title = "16:9 Landscape",
-            onShare = { shareVideo(context, state.landscapeUri, "Share 16:9 Video") },
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        ExportOutputRow(
-            title = "9:16 Portrait",
-            onShare = { shareVideo(context, state.portraitUri, "Share 9:16 Video") },
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            state.videos.forEach { video ->
+                ExportOutputRow(
+                    title = video.format.title,
+                    onShare = { shareVideo(context, video.uri, "Share ${video.format.label} Video") },
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
 

@@ -1,6 +1,9 @@
 package com.twinframe.dualcam.modules.twinframe
 
-import androidx.camera.view.PreviewView
+import android.content.Context
+import android.os.SystemClock
+import android.util.Size
+import androidx.camera.core.CameraSelector
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
@@ -19,7 +22,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
@@ -47,6 +50,8 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -57,6 +62,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,15 +80,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.edit
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.twinframe.dualcam.core.camera.CameraManager
 import com.twinframe.dualcam.core.camera.CaptureMode
 import com.twinframe.dualcam.core.camera.QualityCapability
 import com.twinframe.dualcam.core.camera.VideoFps
+import com.twinframe.dualcam.core.camera.VideoPreset
 import com.twinframe.dualcam.core.camera.VideoQuality
+import com.twinframe.dualcam.core.reframe.FrameCrop
+import com.twinframe.dualcam.core.reframe.FrameFormat
+import com.twinframe.dualcam.core.reframe.FrameGeometry
+import com.twinframe.dualcam.core.render.GlassPreviewView
+import com.twinframe.dualcam.core.render.GlassWindow
+import com.twinframe.dualcam.core.track.SubjectTracker
+import com.twinframe.dualcam.modules.twinframe.media.ExportRequest
+import com.twinframe.dualcam.modules.twinframe.media.FrameExport
 import com.twinframe.dualcam.ui.theme.RizzCamColors
-import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -91,14 +107,14 @@ private val PopoverSurfaceColor = Color(0xFF1C1C1E).copy(alpha = 0.92f)
 private val PopoverBorderColor = RizzCamColors.HairlineBorder
 
 /**
- * Main camera screen hosting the 4:3 master preview, dual-crop overlay, quality/FPS controls,
- * and capture bar.
+ * Main camera screen hosting the master preview, dual-crop overlay or movable glass window with
+ * subject tracking, quality/FPS controls, and capture bar.
  */
 @Composable
 fun TwinFrameCameraScreen(
     modifier: Modifier = Modifier,
     isExporting: Boolean = false,
-    onVideoFinalized: (File) -> Unit = {},
+    onVideoFinalized: (ExportRequest) -> Unit = {},
     onOpenCameraSwitcher: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -143,11 +159,79 @@ fun TwinFrameCameraScreen(
     var photoConfirmationText by remember { mutableStateOf<String?>(null) }
     var photoConfirmationId by remember { mutableIntStateOf(0) }
 
-    val previewView = remember(context) {
-        PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FIT_CENTER
+    val previewView = remember(context) { GlassPreviewView(context) }
+    val lensFacing by cameraManager.lensFacing.collectAsStateWithLifecycle()
+    val masterAspect by cameraManager.masterAspect.collectAsStateWithLifecycle()
+
+    val reframe = remember { ReframeController() }
+    var windowScale by remember { mutableStateOf(WindowScale.MEDIUM) }
+    var trackingArmed by remember { mutableStateOf(false) }
+    val tracker = remember(previewView) { SubjectTracker(previewView, reframe::onSubject) }
+    val windowFormat = overlayMode.format
+    val currentWindowFormat by rememberUpdatedState(windowFormat)
+    val currentTrackingArmed by rememberUpdatedState(trackingArmed)
+    val preferences = remember(context) { context.getSharedPreferences("twinframe", Context.MODE_PRIVATE) }
+    var trackingEnabled by remember { mutableStateOf(preferences.getBoolean(PREF_TRACKING, true)) }
+    val currentTrackingEnabled by rememberUpdatedState(trackingEnabled)
+
+    fun stopTracking() {
+        trackingArmed = false
+        tracker.unpin()
+        reframe.clearSubject()
+    }
+
+    fun pinSubject(x: Float, y: Float) {
+        stopTracking()
+        tracker.pin(x, y)
+    }
+
+    // When the frame now on screen was filmed, which is what a window position belongs to.
+    fun filmedNow() = SystemClock.elapsedRealtimeNanos() - previewView.frameLatencyNs
+
+    LaunchedEffect(windowFormat, windowScale, masterAspect) {
+        if (windowFormat != null) {
+            reframe.resize(FrameGeometry.cropSize(masterAspect, windowFormat, windowScale.fraction))
         }
     }
+
+    // The picture the subject was pinned in is gone once any of these change.
+    LaunchedEffect(windowFormat, lensFacing, captureMode, selectedQuality, selectedFps) { stopTracking() }
+
+    // Fades in and out, and grows or shrinks between sizes, without recomposing the screen.
+    val glassOpacity = animateFloatAsState(if (windowFormat != null) 1f else 0f, tween(260), label = "glassOpacity")
+    val glassPress = animateFloatAsState(if (reframe.isDragging) 1f else 0f, spring(stiffness = 500f), label = "glassPress")
+    val glassWidth = animateFloatAsState(reframe.size.width, spring(dampingRatio = 0.85f, stiffness = 420f), label = "glassWidth")
+    val glassHeight = animateFloatAsState(reframe.size.height, spring(dampingRatio = 0.85f, stiffness = 420f), label = "glassHeight")
+    LaunchedEffect(previewView) {
+        snapshotFlow {
+            if (glassOpacity.value <= 0f) {
+                null
+            } else {
+                GlassWindow(
+                    left = reframe.center.x - glassWidth.value / 2f,
+                    top = reframe.center.y - glassHeight.value / 2f,
+                    width = glassWidth.value,
+                    height = glassHeight.value,
+                    opacity = glassOpacity.value,
+                    press = glassPress.value,
+                )
+            }
+        }.collect { previewView.glass = it }
+    }
+
+    val windowIsLive = windowFormat != null && (isRecording || reframe.subject != null)
+    LaunchedEffect(windowIsLive) {
+        if (!windowIsLive) return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                reframe.tick((now - previous) / 1e9f, filmedNow())
+                previous = now
+            }
+        }
+    }
+
+    LaunchedEffect(isRecording) { previewView.keepScreenOn = isRecording }
 
     LaunchedEffect(isRecording, isExporting, captureMode) {
         if (isRecording || isExporting || captureMode == CaptureMode.PHOTO) {
@@ -199,6 +283,7 @@ fun TwinFrameCameraScreen(
     DisposableEffect(cameraManager, lifecycleOwner, previewView) {
         cameraManager.bindCamera(previewView, lifecycleOwner)
         onDispose {
+            tracker.release()
             cameraManager.release()
         }
     }
@@ -255,31 +340,46 @@ fun TwinFrameCameraScreen(
 
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(3f / 4f)
+                        .aspectRatio(masterAspect)
                         .clip(RoundedCornerShape(24.dp))
                         .border(1.dp, RizzCamColors.HairlineBorder, RoundedCornerShape(24.dp))
                         .pointerInput(previewView) {
-                            detectTapGestures { offset ->
-                                cameraManager.focusAtPoint(previewView, offset.x, offset.y)
-                                focusPoint = offset
-                                focusTapId += 1
-                            }
+                            detectTapGestures(
+                                onLongPress = { offset ->
+                                    if (currentWindowFormat != null && currentTrackingEnabled) {
+                                        pinSubject(offset.x / size.width, offset.y / size.height)
+                                    }
+                                },
+                                onTap = { offset ->
+                                    if (currentTrackingArmed) {
+                                        pinSubject(offset.x / size.width, offset.y / size.height)
+                                    }
+                                    cameraManager.focusAtPoint(previewView, offset.x, offset.y)
+                                    focusPoint = offset
+                                    focusTapId += 1
+                                },
+                            )
                         }
                         .pointerInput(previewView) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                if (zoom != 1f) {
+                            detectWindowGestures(
+                                canDrag = {
+                                    currentWindowFormat != null && reframe.contains(it.x / size.width, it.y / size.height)
+                                },
+                                onDrag = { reframe.drag(it.x / size.width, it.y / size.height) },
+                                onDragEnd = reframe::endDrag,
+                                onZoom = { zoom ->
                                     cameraManager.setZoomRatio(cameraManager.zoomRatio.value * zoom)
                                     zoomEventId += 1
-                                }
-                            }
+                                },
+                            )
                         },
                 ) {
                     AndroidView(
                         factory = { previewView },
                         modifier = Modifier.fillMaxSize(),
                     )
-                    DualCropOverlay(mode = overlayMode)
+                    if (windowFormat == null) DualCropOverlay()
+                    reframe.subject?.let { SubjectReticle(it) }
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = photoFlashVisible,
@@ -418,6 +518,27 @@ fun TwinFrameCameraScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // Always takes up space, so the preview does not jump when the window appears.
+            Box(modifier = Modifier.height(34.dp)) {
+                if (windowFormat != null) {
+                    ReframeControls(
+                        scale = windowScale,
+                        outputLabel = remember(activeResolutionLabel, windowFormat, windowScale) {
+                            outputLabel(activeResolutionLabel, windowFormat, windowScale)
+                        },
+                        trackingEnabled = trackingEnabled,
+                        subject = reframe.subject,
+                        trackingArmed = trackingArmed,
+                        canResize = controlsEnabled,
+                        onScaleClick = { windowScale = windowScale.next() },
+                        onTrackClick = {
+                            if (reframe.subject != null || trackingArmed) stopTracking() else trackingArmed = true
+                        },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
             CaptureModeSwitcher(
                 captureMode = captureMode,
                 enabled = controlsEnabled,
@@ -440,9 +561,17 @@ fun TwinFrameCameraScreen(
                         if (!isCapturingPhoto && !isExporting) {
                             isCapturingPhoto = true
                             photoFlashId += 1
-                            cameraManager.capturePhoto { _, _, error ->
+                            val crops = if (windowFormat != null) {
+                                val seen = reframe.center
+                                val center = if (lensFacing == CameraSelector.LENS_FACING_FRONT) seen.copy(x = 1f - seen.x) else seen
+                                listOf(FrameCrop(windowFormat, reframe.size, center))
+                            } else {
+                                FrameFormat.entries.map { FrameCrop(it, FrameGeometry.cropSize(masterAspect, it)) }
+                            }
+                            cameraManager.capturePhoto(crops) { error ->
                                 isCapturingPhoto = false
-                                photoConfirmationText = error ?: "Saved both photos to Pictures/RizzCam"
+                                photoConfirmationText = error
+                                    ?: if (crops.size > 1) "Saved both photos to Pictures/RizzCam" else "Saved to Pictures/RizzCam"
                                 photoConfirmationId += 1
                             }
                         }
@@ -450,11 +579,23 @@ fun TwinFrameCameraScreen(
                         if (isRecording) {
                             cameraManager.stopRecording()
                         } else if (!isExporting) {
-                            cameraManager.startRecording { file ->
+                            // Fixed for the whole recording: the controls that change them are locked.
+                            val format = windowFormat
+                            val size = reframe.size
+                            val aspect = masterAspect
+                            val mirrored = lensFacing == CameraSelector.LENS_FACING_FRONT
+                            val started = cameraManager.startRecording(reframe::onRecordingProgress) { file ->
+                                val path = reframe.finishRecording(filmedNow(), mirrored)
                                 if (file != null) {
-                                    onVideoFinalized(file)
+                                    val frames = if (format != null) {
+                                        listOf(FrameExport(format, size, path))
+                                    } else {
+                                        FrameFormat.entries.map { FrameExport(it, FrameGeometry.cropSize(aspect, it)) }
+                                    }
+                                    onVideoFinalized(ExportRequest(file, frames))
                                 }
                             }
+                            if (started) reframe.beginRecording(filmedNow())
                         }
                     }
                 },
@@ -509,6 +650,15 @@ fun TwinFrameCameraScreen(
                     },
                     onFpsSelected = { fps ->
                         cameraManager.setFps(fps, previewView, lifecycleOwner)
+                    },
+                    trackingEnabled = trackingEnabled,
+                    onTrackingEnabledChange = { enabled ->
+                        trackingEnabled = enabled
+                        preferences.edit { putBoolean(PREF_TRACKING, enabled) }
+                        if (!enabled) stopTracking()
+                    },
+                    onPresetSelected = { preset ->
+                        cameraManager.setPreset(preset, previewView, lifecycleOwner)
                     },
                 )
             }
@@ -576,6 +726,7 @@ private fun TopCameraBar(
 
         OverlayModePillSelector(
             selectedMode = overlayMode,
+            enabled = controlsEnabled,
             onModeSelected = onOverlayModeSelected,
         )
 
@@ -620,6 +771,9 @@ private fun QualityFpsPopoverCard(
     selectedFps: VideoFps,
     onQualitySelected: (VideoQuality) -> Unit,
     onFpsSelected: (VideoFps) -> Unit,
+    onPresetSelected: (VideoPreset) -> Unit,
+    trackingEnabled: Boolean,
+    onTrackingEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeQualities = if (lensCapabilities.isNotEmpty()) {
@@ -700,7 +854,7 @@ private fun QualityFpsPopoverCard(
                 ) {
                     resolvedFpsOptions.forEach { fps ->
                         PopoverChip(
-                            label = "${fps.label} fps",
+                            label = if (resolvedFpsOptions.size > 3) fps.label else "${fps.label} fps",
                             selected = fps == selectedFps,
                             onClick = { onFpsSelected(fps) },
                             modifier = Modifier.weight(1f),
@@ -708,8 +862,84 @@ private fun QualityFpsPopoverCard(
                     }
                 }
             }
+
+            val limits = remember(lensCapabilities) { deviceLimits(lensCapabilities) }
+            if (limits.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Device Limit",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        color = RizzCamColors.PrimaryText,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        limits.forEach { (name, preset) ->
+                            PopoverChip(
+                                label = "$name · ${preset.quality.label} ${preset.fps.label}",
+                                selected = preset.quality == selectedQuality && preset.fps == selectedFps,
+                                onClick = { onPresetSelected(preset) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(value = trackingEnabled, role = Role.Switch, onValueChange = onTrackingEnabledChange),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Subject Tracking",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        color = RizzCamColors.PrimaryText,
+                    )
+                    Text(
+                        text = if (trackingEnabled) "The window can follow a pinned subject" else "Off: the window only moves when you slide it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RizzCamColors.SecondaryText,
+                    )
+                }
+                Switch(
+                    checked = trackingEnabled,
+                    onCheckedChange = null,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = RizzCamColors.Background,
+                        checkedTrackColor = RizzCamColors.PrimaryText,
+                        uncheckedThumbColor = RizzCamColors.SecondaryText,
+                        uncheckedTrackColor = Color.Transparent,
+                        uncheckedBorderColor = RizzCamColors.SecondaryText,
+                    ),
+                )
+            }
         }
     }
+}
+
+private const val PREF_TRACKING = "subject_tracking"
+
+/** One-tap shortcuts to the sharpest and the fastest video this lens can record. */
+private fun deviceLimits(capabilities: List<QualityCapability>): List<Pair<String, VideoPreset>> {
+    val presets = capabilities.flatMap { capability -> capability.supportedFps.map { VideoPreset(capability.quality, it) } }
+    val sharpest = presets.maxWithOrNull(compareBy({ it.quality }, { it.fps })) ?: return emptyList()
+    val fastest = presets.maxWith(compareBy({ it.fps }, { it.quality }))
+    return if (sharpest == fastest) listOf("Best" to sharpest) else listOf("Sharpest" to sharpest, "Fastest" to fastest)
+}
+
+/** Size of the video or photo the window produces; [masterLabel] is the landscape sensor size. */
+private fun outputLabel(masterLabel: String, format: FrameFormat, scale: WindowScale): String {
+    val master = runCatching { Size.parseSize(masterLabel) }.getOrNull() ?: return ""
+    val width = minOf(master.width, master.height)
+    val height = maxOf(master.width, master.height)
+    val crop = FrameGeometry.cropSize(width.toFloat() / height, format, scale.fraction)
+    val (outputWidth, outputHeight) = FrameGeometry.outputPixels(width, height, crop)
+    return "$outputWidth×$outputHeight"
 }
 
 @Composable
@@ -754,6 +984,7 @@ private fun PopoverChip(
 @Composable
 private fun OverlayModePillSelector(
     selectedMode: OverlayMode,
+    enabled: Boolean,
     onModeSelected: (OverlayMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -784,7 +1015,7 @@ private fun OverlayModePillSelector(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(bgColor)
-                        .clickable(role = Role.Tab) { onModeSelected(mode) }
+                        .clickable(enabled = enabled, role = Role.Tab) { onModeSelected(mode) }
                         .padding(horizontal = 7.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
