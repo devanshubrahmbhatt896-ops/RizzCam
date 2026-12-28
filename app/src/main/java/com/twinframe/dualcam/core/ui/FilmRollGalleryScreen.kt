@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -133,6 +134,8 @@ fun FilmRollGalleryScreen(
         )
         return
     }
+
+    BackHandler(onBack = onClose)
 
     Box(
         modifier = modifier
@@ -357,6 +360,8 @@ private fun FilmRollViewer(
     )
     var pendingDeleteItem by remember { mutableStateOf<FilmRollItem?>(null) }
     val currentItem = items.getOrNull(pagerState.currentPage)
+
+    BackHandler(onBack = onClose)
 
     Box(
         modifier = modifier

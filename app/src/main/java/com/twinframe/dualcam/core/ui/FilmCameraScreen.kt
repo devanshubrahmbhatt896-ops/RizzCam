@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
@@ -974,32 +975,55 @@ private fun FilmBottomDock(
                 )
             }
 
-            Surface(
-                modifier = Modifier
-                    .size(44.dp)
-                    .graphicsLayer {
-                        scaleX = flipScale
-                        scaleY = flipScale
-                    }
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = flipInteraction,
-                        indication = null,
-                        enabled = !isCapturing,
-                        role = Role.Button,
-                        onClick = onFlipCamera,
-                    ),
-                shape = CircleShape,
-                color = Color.White.copy(alpha = if (!isCapturing) 0.08f else 0.04f),
-                border = BorderStroke(1.dp, SubtleHairline),
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cameraswitch,
-                        contentDescription = "Flip Camera",
-                        tint = RizzCamColors.PrimaryText.copy(alpha = if (!isCapturing) 1f else 0.35f),
-                        modifier = Modifier.size(21.dp),
-                    )
+                Surface(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !isCapturing, role = Role.Button, onClick = onImportClick),
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = if (!isCapturing) 0.08f else 0.04f),
+                    border = BorderStroke(1.dp, SubtleHairline),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = "Import photo",
+                            tint = RizzCamColors.PrimaryText.copy(alpha = if (!isCapturing) 1f else 0.35f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            scaleX = flipScale
+                            scaleY = flipScale
+                        }
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = flipInteraction,
+                            indication = null,
+                            enabled = !isCapturing,
+                            role = Role.Button,
+                            onClick = onFlipCamera,
+                        ),
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = if (!isCapturing) 0.08f else 0.04f),
+                    border = BorderStroke(1.dp, SubtleHairline),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cameraswitch,
+                            contentDescription = "Flip Camera",
+                            tint = RizzCamColors.PrimaryText.copy(alpha = if (!isCapturing) 1f else 0.35f),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
                 }
             }
         }

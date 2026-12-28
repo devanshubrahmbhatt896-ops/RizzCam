@@ -2,6 +2,7 @@ package com.twinframe.dualcam.core.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -101,6 +102,12 @@ fun GalleryImportScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusId by remember { mutableIntStateOf(0) }
 
+    // Shared by preview and export so the saved date stamp and light leak match the preview.
+    val renderTimestampMs = remember(uri) { System.currentTimeMillis() }
+
+    // Consume Back while saving (like the disabled close button) so the export isn't cancelled.
+    BackHandler { if (!isSaving) onClose() }
+
     val effectiveParams = remember(selectedProfile, warmthOffset, softGlowEnabled) {
         val base = selectedProfile.toShaderParams()
         base.copy(
@@ -126,6 +133,7 @@ fun GalleryImportScreen(
             cropToProfile = cropToProfile,
             dateStampEnabled = dateStampEnabled,
             lightLeakEnabled = lightLeakEnabled,
+            timestampMs = renderTimestampMs,
         )
         val old = previewBitmap
         previewBitmap = rendered
@@ -209,6 +217,7 @@ fun GalleryImportScreen(
                                 cropToProfile = cropToProfile,
                                 dateStampEnabled = dateStampEnabled,
                                 lightLeakEnabled = lightLeakEnabled,
+                                timestampMs = renderTimestampMs,
                             )
                             isSaving = false
                             statusMessage = error ?: "Saved to Pictures/RizzCam"
