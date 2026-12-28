@@ -35,7 +35,7 @@ Download the latest APK directly from GitHub Releases:
 | **Instant** | `Pola-S` | `1:1` | Photo | Warm faded instant film framed inside a classic white Polaroid-style border |
 | **Retro Video** | `8mm Film` | `4:3` | Video | Media3 `GlEffect` shader with warm grade, grain, vignette, and gentle flicker (HEVC/H.264 + AAC) |
 | **Retro Video** | `VHS / DCR` | `4:3` | Video | Media3 `GlEffect` shader with RGB chromatic shift, CRT scanlines, and video noise (HEVC/H.264 + AAC) |
-| **Modes** | `TwinFrame Dual` | `4:3` | Both | Captures one `4:3` master and exports simultaneous `16:9` landscape & `9:16` portrait outputs |
+| **Modes** | `TwinFrame Dual` | `4:3` | Both | Exports `16:9` and `9:16` together, or one of them from a movable glass window with subject tracking |
 
 ---
 
@@ -47,6 +47,9 @@ Download the latest APK directly from GitHub Releases:
 - **Non-Destructive Gallery Import:** Edit any existing photo using Android's system Photo Picker (`ActivityResultContracts.PickVisualMedia`) — no broad storage permissions required.
 - **In-App Film Roll Gallery:** Browse RizzCam's own `Pictures/RizzCam` and `Movies/RizzCam` captures with `All | Photos | Videos` filters, swipeable full-screen viewer, video playback, share, and delete confirmation.
 - **TwinFrame Dual-Aspect Engine:** Integrated CameraX + Media3 Transformer module that records a single `4:3` master and exports both `16:9` and `9:16` MP4s (preferring hardware HEVC/H.265 with H.264 fallback).
+- **Glass Window Reframing:** Choose `16:9` or `9:16` alone and a refractive glass window marks what is saved. Slide it at any time, including while recording; the video keeps running and the crop moves with your finger.
+- **Subject Tracking:** Tap **Track** and then a person or object (or long-press it) and the window follows. If the subject disappears the window waits and picks it up again when it returns. Runs entirely on the device, and can be switched off in the capture settings.
+- **Device-Limit Recording:** Offers every resolution and frame rate the active lens and encoder report, up to 8K and 240 fps, with one-tap *Sharpest* and *Fastest* shortcuts. Modes that a lens only provides in `16:9` use a `16:9` master.
 
 ---
 
@@ -91,11 +94,16 @@ app/src/main/java/com/twinframe/dualcam/
 │   │   ├── CaptureResampler.kt
 │   │   └── FilmCameraController.kt
 │   ├── media/
+│   │   ├── CaptureFiles.kt
 │   │   ├── FilmRollRepository.kt
 │   │   └── RetroVideoExporter.kt
 │   ├── model/
 │   │   ├── CameraProfile.kt
 │   │   └── CameraProfiles.kt
+│   ├── reframe/
+│   │   ├── FrameGeometry.kt
+│   │   ├── ReframePath.kt
+│   │   └── WindowFollower.kt
 │   ├── render/
 │   │   ├── AnalogOverlayRenderer.kt
 │   │   ├── FilmGLSurfaceView.kt
@@ -103,7 +111,13 @@ app/src/main/java/com/twinframe/dualcam/
 │   │   ├── FilmShaderParams.kt
 │   │   ├── FilmShaders.kt
 │   │   ├── GalleryFilmEditor.kt
+│   │   ├── GlassPreviewView.kt
+│   │   ├── GlassShaders.kt
 │   │   └── RetroVideoGlEffect.kt
+│   ├── track/
+│   │   ├── CorrelationTracker.kt
+│   │   ├── Fft2d.kt
+│   │   └── SubjectTracker.kt
 │   └── ui/
 │       ├── CameraSwitcherSheet.kt
 │       ├── FilmCameraScreen.kt
@@ -117,8 +131,11 @@ app/src/main/java/com/twinframe/dualcam/
 │       ├── CameraScreen.kt
 │       ├── DualCropOverlay.kt
 │       ├── ExportSheet.kt
+│       ├── ReframeController.kt
+│       ├── ReframeControls.kt
 │       └── media/
-│           └── DualVideoExporter.kt
+│           ├── DualVideoExporter.kt
+│           └── ReframeEffect.kt
 └── ui/
     └── theme/
         ├── Color.kt

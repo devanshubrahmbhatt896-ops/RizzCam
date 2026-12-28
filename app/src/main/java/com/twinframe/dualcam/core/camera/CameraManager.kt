@@ -18,20 +18,25 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.ExifInterface
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Range
 import android.util.Size
+import android.view.View
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -43,18 +48,23 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.HighSpeedVideoSessionConfig
 import androidx.camera.video.Quality
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
-import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import com.twinframe.dualcam.core.media.CaptureFiles
+import com.twinframe.dualcam.core.reframe.FrameCrop
+import com.twinframe.dualcam.core.reframe.FrameGeometry
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,34 +77,60 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Resolution tiers, lowest first. The exact size comes from what the lens and encoder support. */
 enum class VideoQuality(val label: String, val quality: Quality) {
     HD_720("720p", Quality.HD),
     FHD_1080("1080p", Quality.QHD),
     HIGH("High", Quality.QHD),
     UHD_4K("4K", Quality.UHD),
+    MAX("Max", Quality.UHD),
+    UHD_8K("8K", Quality.UHD),
     ;
 
+    /** Bitrate at 30 fps. */
     val targetBitrate: Int
         get() = when (this) {
             HD_720 -> 18_000_000
             FHD_1080 -> 36_000_000
             HIGH -> 50_000_000
             UHD_4K -> 60_000_000
+            MAX -> 90_000_000
+            UHD_8K -> 120_000_000
         }
 
-    val target4x3Size: Size
+    /** Width preferred when a lens offers several sizes in the same tier. */
+    val targetWidth: Int
         get() = when (this) {
-            HD_720 -> Size(1280, 960)
-            FHD_1080 -> Size(1920, 1440)
-            HIGH -> Size(2880, 2160)
-            UHD_4K -> Size(2880, 2160)
+            HD_720 -> 1280
+            FHD_1080 -> 1920
+            HIGH -> 2880
+            UHD_4K -> 2880
+            MAX, UHD_8K -> Int.MAX_VALUE / 2
         }
+
+    companion object {
+        fun forSize(size: Size): VideoQuality? = when {
+            size.height >= 4320 -> UHD_8K
+            size.height > 2176 -> MAX
+            size.height >= 2160 -> UHD_4K
+            size.width > 1920 -> HIGH
+            size.height >= 1080 -> FHD_1080
+            size.height >= 720 -> HD_720
+            else -> null
+        }
+    }
 }
 
 enum class VideoFps(val label: String, val fps: Int) {
+    FPS_24("24", 24),
     FPS_30("30", 30),
     FPS_60("60", 60),
+    FPS_120("120", 120),
+    FPS_240("240", 240),
 }
+
+/** A quality and frame rate combination the active lens can really record. */
+data class VideoPreset(val quality: VideoQuality, val fps: VideoFps)
 
 enum class CaptureMode(val label: String) {
     PHOTO("PHOTO"),
@@ -105,11 +141,17 @@ data class QualityCapability(
     val quality: VideoQuality,
     val resolutionLabel: String,
     val supportedFps: List<VideoFps>,
-)
+) {
+    /** 30 fps when available, since it is the most forgiving choice in low light. */
+    val defaultFps: VideoFps get() = VideoFps.FPS_30.takeIf { it in supportedFps } ?: supportedFps.first()
+}
 
 /**
- * Manages CameraX lifecycle, 4:3 master preview, per-lens quality/FPS capabilities,
- * and 4:3 video recording.
+ * Manages CameraX lifecycle, master preview, per-lens quality/FPS capabilities, and recording.
+ *
+ * The master is 4:3 whenever the lens supports it, because that leaves the most room to move a crop
+ * window. Combinations a lens only offers in 16:9, typically 4K 60 and the 120/240 fps high-speed
+ * modes, use a 16:9 master instead.
  */
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 class CameraManager(
@@ -151,6 +193,11 @@ class CameraManager(
     private val _activeResolutionLabel = MutableStateFlow("")
     val activeResolutionLabel: StateFlow<String> = _activeResolutionLabel.asStateFlow()
 
+    private val _masterAspect = MutableStateFlow(ASPECT_4_3_UPRIGHT)
+
+    /** Width / height of the upright preview and master. */
+    val masterAspect: StateFlow<Float> = _masterAspect.asStateFlow()
+
     private val _zoomRatio = MutableStateFlow(1f)
     val zoomRatio: StateFlow<Float> = _zoomRatio.asStateFlow()
 
@@ -177,16 +224,15 @@ class CameraManager(
     private var videoCapture: VideoCapture<Recorder>? = null
     private var imageCapture: ImageCapture? = null
     private var activeRecording: Recording? = null
+    private var stopClockNs = 0L
 
     /**
-     * Binds the 4:3 master Preview and VideoCapture use cases to [lifecycleOwner].
+     * Binds the master Preview and VideoCapture use cases to [lifecycleOwner].
      */
     fun bindCamera(
-        previewView: PreviewView,
+        surfaceProvider: Preview.SurfaceProvider,
         lifecycleOwner: LifecycleOwner,
     ) {
-        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
-        previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener(
             {
@@ -215,7 +261,7 @@ class CameraManager(
                                 refreshProbe = false
                             }
                             if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED) {
-                                bindUseCases(provider, previewView, lifecycleOwner, selector, probe)
+                                bindUseCases(provider, surfaceProvider, lifecycleOwner, selector, probe)
                             }
                         } catch (e: Exception) {
                             if (!isActive) return@launch
@@ -241,8 +287,12 @@ class CameraManager(
         val fps: VideoFps,
         val range: Range<Int>,
         val mime: String,
+        val bitrate: Int,
         val combined: Boolean,
-    )
+        val highSpeed: Boolean = false,
+    ) {
+        val isWide: Boolean get() = size.isWide()
+    }
 
     private data class Probe(
         val chars: CameraCharacteristics,
@@ -260,11 +310,12 @@ class CameraManager(
         }
         _lensCapabilities.value = capabilities
         _supportedQualities.value = capabilities.map { it.quality }
-        val selected = capabilities.find { it.quality == _selectedQuality.value } ?: capabilities.firstOrNull()
+        // The lists run from the highest tier down, so an unavailable tier falls back to the nearest below.
+        val selected = capabilities.find { it.quality <= _selectedQuality.value } ?: capabilities.lastOrNull()
         _supportedFpsForSelectedQuality.value = selected?.supportedFps.orEmpty()
         if (selected != null) {
             _selectedQuality.value = selected.quality
-            if (_selectedFps.value !in selected.supportedFps) _selectedFps.value = selected.supportedFps.first()
+            if (_selectedFps.value !in selected.supportedFps) _selectedFps.value = selected.defaultFps
         }
     }
 
@@ -272,14 +323,19 @@ class CameraManager(
         val c = cameraCharacteristics
         val map = requireNotNull(c[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP])
         val streams = listOf(MediaRecorder::class.java, SurfaceTexture::class.java).associateWith { type ->
-            map.getOutputSizes(type).orEmpty().filter { it.width * 3 == it.height * 4 }.sortedByDescending { it.width }
+            map.getOutputSizes(type).orEmpty().filter { it.width * 3 == it.height * 4 || it.isWide() }.sortedByDescending { it.width }
         }
         val ae = c[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
-        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
-            it.isEncoder && if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated
-            else !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.")
+        val mimes = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
+        val videoEncoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { codec ->
+            codec.isEncoder && mimes.any { it in codec.supportedTypes }
         }
-        val encoders = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC).associateWith { mime ->
+        // Software encoding is slow, so it is only worth offering when the device has nothing else.
+        val codecs = videoEncoders.filter {
+            if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated
+            else !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.")
+        }.ifEmpty { videoEncoders }
+        val encoders = mimes.associateWith { mime ->
             codecs.filter { mime in it.supportedTypes }.mapNotNull {
                 runCatching { it.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
             }
@@ -301,13 +357,7 @@ class CameraManager(
         val supported = mutableListOf<String>()
         val presets = mutableListOf<Preset>()
         for (size in streams.values.flatten().distinct().sortedByDescending { it.width }) {
-            val quality = when {
-                size.height >= 2160 -> VideoQuality.UHD_4K
-                size.width > 1920 -> VideoQuality.HIGH
-                size.height >= 1080 -> VideoQuality.FHD_1080
-                size.height >= 720 -> VideoQuality.HD_720
-                else -> null
-            }
+            val quality = VideoQuality.forSize(size)
             for ((mime, caps) in encoders) {
                 val rates = caps.mapNotNull {
                     runCatching {
@@ -321,32 +371,74 @@ class CameraManager(
                         !(quality == VideoQuality.FHD_1080 && Quality.FHD in qualities) &&
                         !(quality == VideoQuality.HIGH && Quality.UHD in qualities))) continue
                 val duration = streams.filterValues { size in it }.keys.maxOf { map.getOutputMinFrameDuration(it, size) }
-                val session = SessionConfig(listOf(buildPreview(), buildVideoCapture(quality, size, mime)))
+                val wide = size.isWide()
+                val bitrate = targetBitrate(quality, 30, caps)
+                val session = SessionConfig(listOf(buildPreview(wide), buildVideoCapture(size, mime, bitrate)))
                 val ranges = runCatching { cameraInfo.getSupportedFrameRateRanges(session) }
                     .onFailure { Log.w(TAG, "Unsupported session $size $mime: ${it.message}") }.getOrNull() ?: continue
                 for (fps in VideoFps.entries) {
                     if (duration * fps.fps > 1_010_000_000L || rates.none { it.contains(fps.fps.toDouble()) }) continue
                     val range = ae.filter { it.upper == fps.fps && it in ranges }.maxByOrNull { it.lower } ?: continue
-                    val combined = SessionConfig.Builder(listOf(buildPreview(), buildVideoCapture(quality, size, mime), buildImageCapture()))
+                    val combined = SessionConfig.Builder(listOf(buildPreview(wide), buildVideoCapture(size, mime, bitrate), buildImageCapture()))
                         .setFrameRateRange(range).build()
                     val supportsCombined = runCatching { cameraInfo.isSessionConfigSupported(combined) }.getOrDefault(false)
-                    presets += Preset(quality, size, fps, range, mime, supportsCombined)
+                    presets += Preset(quality, size, fps, range, mime, targetBitrate(quality, fps.fps, caps), supportsCombined)
                 }
             }
         }
+        presets += probeHighSpeed(cameraInfo, map, encoders)
+        // The first match for a quality and frame rate wins; the others are fallbacks if binding fails.
         presets.sortWith(compareByDescending<Preset> { it.quality.ordinal }.thenBy { it.fps.ordinal }
-            .thenBy { kotlin.math.abs(it.size.width - it.quality.target4x3Size.width) })
-        val best = presets.filter { it.size.height <= 2176 }.maxByOrNull { it.size.width }
-        Log.i(TAG, "HighRes lens=$lens largestEligible4x3=${best?.size} above1080=${presets.any { it.size.width > 1920 }}")
+            .thenBy { it.isWide }.thenBy { kotlin.math.abs(it.size.width - it.quality.targetWidth) })
+        val best = presets.maxByOrNull { it.size.width * it.size.height }
+        Log.i(TAG, "HighRes lens=$lens largest=${best?.size} fastest=${presets.maxByOrNull { it.fps }}")
         val diagnostics = "sensor=${c[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]} " +
             "level=${c[CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL]} raw=$streams AE=${ae.toList()} " +
             "CameraX=$qualities encoder=$supported"
         return Probe(c, diagnostics, presets)
     }
 
+    /** 120 and 240 fps need a constrained high-speed session with its own, shorter list of sizes. */
+    private fun probeHighSpeed(
+        cameraInfo: CameraInfo,
+        map: StreamConfigurationMap,
+        encoders: Map<String, List<MediaCodecInfo.VideoCapabilities>>,
+    ): List<Preset> = runCatching {
+        val found = mutableListOf<Preset>()
+        for (size in map.highSpeedVideoSizes.orEmpty().filter { it.isWide() || it.width * 3 == it.height * 4 }) {
+            val quality = VideoQuality.forSize(size) ?: continue
+            val ranges = map.getHighSpeedVideoFpsRangesFor(size).orEmpty()
+            for (fps in VideoFps.entries.filter { it.fps > 60 }) {
+                val range = ranges.find { it.lower == fps.fps && it.upper == fps.fps } ?: continue
+                for ((mime, caps) in encoders) {
+                    val able = caps.filter {
+                        runCatching { it.areSizeAndRateSupported(size.width, size.height, fps.fps.toDouble()) }.getOrDefault(false)
+                    }
+                    if (able.isEmpty()) continue
+                    val bitrate = targetBitrate(quality, fps.fps, able)
+                    val session = highSpeedSession(buildPreview(size.isWide()), buildVideoCapture(size, mime, bitrate, highSpeed = true), range)
+                    val supported = runCatching { cameraInfo.isSessionConfigSupported(session) }
+                        .onFailure { Log.w(TAG, "Unsupported high-speed session $size@${fps.fps}: ${it.message}") }.getOrDefault(false)
+                    if (supported) found += Preset(quality, size, fps, range, mime, bitrate, combined = false, highSpeed = true)
+                }
+            }
+        }
+        found
+    }.onFailure { Log.w(TAG, "High-speed probe failed", it) }.getOrDefault(emptyList())
+
+    private fun highSpeedSession(preview: Preview, video: VideoCapture<Recorder>, range: Range<Int>): SessionConfig =
+        HighSpeedVideoSessionConfig.Builder(video).setPreview(preview).setFrameRateRange(range).build()
+
+    /** Higher frame rates need more data, but not proportionally: neighbouring frames are more alike. */
+    private fun targetBitrate(quality: VideoQuality, fps: Int, encoders: List<MediaCodecInfo.VideoCapabilities>): Int {
+        val wanted = quality.targetBitrate * (fps / 30.0).coerceAtLeast(1.0).pow(0.6)
+        val limit = encoders.maxOfOrNull { it.bitrateRange.upper } ?: Int.MAX_VALUE
+        return wanted.toInt().coerceAtMost(limit)
+    }
+
     private fun bindUseCases(
         provider: ProcessCameraProvider,
-        previewView: PreviewView,
+        surfaceProvider: Preview.SurfaceProvider,
         owner: LifecycleOwner,
         selector: CameraSelector,
         probe: Probe,
@@ -357,11 +449,13 @@ class CameraManager(
             val preset = probe.presets.find { it.quality == _selectedQuality.value && it.fps == _selectedFps.value }
             if (preset == null && !photo) {
                 Log.e(TAG, "lens=${_lensFacing.value} ${probe.diagnostics} exposed=[]")
-                clearBoundState("No compatible 4:3 recording preset. Photo mode is available.")
+                clearBoundState("This lens has no compatible recording mode. Photo mode is available.")
                 return
             }
-            val preview = buildPreview().also { it.surfaceProvider = previewView.surfaceProvider }
-            val video = preset?.takeUnless { photo }?.let { buildVideoCapture(it.quality, it.size, it.mime) }
+            val wide = !photo && preset?.isWide == true
+            _masterAspect.value = if (wide) ASPECT_16_9_UPRIGHT else ASPECT_4_3_UPRIGHT
+            val preview = buildPreview(wide).also { it.surfaceProvider = surfaceProvider }
+            val video = preset?.takeUnless { photo }?.let { buildVideoCapture(it.size, it.mime, it.bitrate, it.highSpeed) }
             val image = buildImageCapture()
             // Video FPS constraints can silently cap JPEG resolution. Give stills a dedicated session.
             val attempts = if (!photo && preset?.combined == true) listOf(true, false) else listOf(false)
@@ -369,7 +463,9 @@ class CameraManager(
                 val v = video.takeIf { combined || !photo }
                 val i = image.takeIf { combined || photo }
                 try {
-                    val session = SessionConfig.Builder(listOfNotNull(preview, v, i)).apply {
+                    val session = if (v != null && preset?.highSpeed == true) {
+                        highSpeedSession(preview, v, preset.range)
+                    } else SessionConfig.Builder(listOfNotNull(preview, v, i)).apply {
                         // CameraX 1.7 applies request options to both Preview and VideoCapture
                         // through the shared session. Leave SCALER_CROP_REGION to CameraX zoom.
                         camera2Interop {
@@ -479,20 +575,21 @@ class CameraManager(
     }
 
     private fun buildVideoCapture(
-        quality: VideoQuality, targetSize: Size, mime: String,
+        targetSize: Size, mime: String, bitrate: Int, highSpeed: Boolean = false,
     ): VideoCapture<Recorder> {
+        val wide = targetSize.isWide()
         val recorder = Recorder.Builder()
             .setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES)
             .setVideoMimeType(mime)
             .setAudioMimeType(MediaFormat.MIMETYPE_AUDIO_AAC)
             .setTargetAudioEncodingBitRate(192_000)
             .setAudioProcessors(listOf(CaptureResampler()))
-            .setAspectRatio(AspectRatio.RATIO_4_3)
-            .setTargetVideoEncodingBitRate(quality.targetBitrate)
+            .setAspectRatio(if (wide) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3)
+            .setTargetVideoEncodingBitRate(bitrate)
             .build()
 
         val videoResolutionSelector = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setAspectRatioStrategy(aspectStrategy(wide))
             .setResolutionStrategy(
                 ResolutionStrategy(
                     targetSize,
@@ -505,15 +602,24 @@ class CameraManager(
         return VideoCapture.Builder(recorder)
             .setMirrorMode(MirrorMode.MIRROR_MODE_OFF)
             .setResolutionSelector(videoResolutionSelector)
-            .setHighResolutionDisabled(false)
-            .setVideoStabilizationEnabled(false)
+            .apply {
+                if (!highSpeed) {
+                    setHighResolutionDisabled(false)
+                    setVideoStabilizationEnabled(false)
+                }
+            }
             .build()
     }
 
-    private fun buildPreview() = Preview.Builder()
-        .setResolutionSelector(ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build())
+    private fun buildPreview(wide: Boolean) = Preview.Builder()
+        .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(aspectStrategy(wide)).build())
         .build()
+
+    private fun aspectStrategy(wide: Boolean) = if (wide) {
+        AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+    } else {
+        AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+    }
 
     private fun buildImageCapture(): ImageCapture {
         val imageResolutionSelector = ResolutionSelector.Builder()
@@ -582,15 +688,22 @@ class CameraManager(
     }
 
     /**
-     * Triggers tap-to-focus and metering at ([x], [y]) in [previewView] coordinates.
+     * Triggers tap-to-focus and metering at ([x], [y]), in pixels of the upright [preview].
      */
     fun focusAtPoint(
-        previewView: PreviewView,
+        preview: View,
         x: Float,
         y: Float,
     ) {
         val camera = activeCamera ?: return
-        val point = previewView.meteringPointFactory.createPoint(x, y)
+        val display = preview.display ?: return
+        if (preview.width == 0 || preview.height == 0) return
+        val point = DisplayOrientedMeteringPointFactory(
+            display,
+            camera.cameraInfo,
+            preview.width.toFloat(),
+            preview.height.toFloat(),
+        ).createPoint(x, y)
         val action = FocusMeteringAction.Builder(point)
             .setAutoCancelDuration(3, TimeUnit.SECONDS)
             .build()
@@ -634,7 +747,7 @@ class CameraManager(
      */
     fun setQuality(
         quality: VideoQuality,
-        previewView: PreviewView,
+        surfaceProvider: Preview.SurfaceProvider,
         lifecycleOwner: LifecycleOwner,
     ) {
         if (_isRecording.value || _selectedQuality.value == quality) {
@@ -649,14 +762,10 @@ class CameraManager(
         if (cap != null) {
             _supportedFpsForSelectedQuality.value = cap.supportedFps
             if (_selectedFps.value !in cap.supportedFps) {
-                _selectedFps.value = if (VideoFps.FPS_30 in cap.supportedFps) {
-                    VideoFps.FPS_30
-                } else {
-                    cap.supportedFps.firstOrNull() ?: VideoFps.FPS_30
-                }
+                _selectedFps.value = cap.defaultFps
             }
         }
-        bindCamera(previewView, lifecycleOwner)
+        bindCamera(surfaceProvider, lifecycleOwner)
     }
 
     /**
@@ -664,7 +773,7 @@ class CameraManager(
      */
     fun setFps(
         fps: VideoFps,
-        previewView: PreviewView,
+        surfaceProvider: Preview.SurfaceProvider,
         lifecycleOwner: LifecycleOwner,
     ) {
         if (_isRecording.value || _selectedFps.value == fps) {
@@ -674,7 +783,22 @@ class CameraManager(
             return
         }
         _selectedFps.value = fps
-        bindCamera(previewView, lifecycleOwner)
+        bindCamera(surfaceProvider, lifecycleOwner)
+    }
+
+    /** Selects quality and frame rate together, rebinding once. */
+    fun setPreset(
+        preset: VideoPreset,
+        surfaceProvider: Preview.SurfaceProvider,
+        lifecycleOwner: LifecycleOwner,
+    ) {
+        val capability = _lensCapabilities.value.firstOrNull { it.quality == preset.quality } ?: return
+        if (_isRecording.value || preset.fps !in capability.supportedFps) return
+        if (_selectedQuality.value == preset.quality && _selectedFps.value == preset.fps) return
+        _selectedQuality.value = preset.quality
+        _supportedFpsForSelectedQuality.value = capability.supportedFps
+        _selectedFps.value = preset.fps
+        bindCamera(surfaceProvider, lifecycleOwner)
     }
 
     /**
@@ -682,30 +806,31 @@ class CameraManager(
      */
     fun setCaptureMode(
         mode: CaptureMode,
-        previewView: PreviewView,
+        surfaceProvider: Preview.SurfaceProvider,
         lifecycleOwner: LifecycleOwner,
     ) {
         if (_isRecording.value || _captureMode.value == mode) {
             return
         }
         _captureMode.value = mode
-        bindCamera(previewView, lifecycleOwner)
+        bindCamera(surfaceProvider, lifecycleOwner)
     }
 
     /**
-     * Captures a 4:3 master JPEG, rotates upright via EXIF, crops centered 16:9 and 9:16 JPEGs
-     * at 98% quality, and saves both to `Pictures/RizzCam`.
+     * Captures a 4:3 master JPEG, rotates it upright via EXIF, cuts out [crops] at 98% quality, and
+     * saves them to `Pictures/RizzCam`. Crop positions refer to the unmirrored photo.
      */
     fun capturePhoto(
-        onSaved: (landscapeUri: Uri?, portraitUri: Uri?, error: String?) -> Unit,
+        crops: List<FrameCrop>,
+        onSaved: (error: String?) -> Unit,
     ) {
         if (_isRecording.value) {
-            onSaved(null, null, "Cannot take photo while recording.")
+            onSaved("Cannot take photo while recording.")
             return
         }
         val capture = imageCapture
         if (capture == null) {
-            onSaved(null, null, "Camera is not ready for photo capture.")
+            onSaved("Camera is not ready for photo capture.")
             return
         }
 
@@ -720,10 +845,7 @@ class CameraManager(
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     if (!scope.isActive) return discard(masterFile)
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            processAndSaveDualPhotos(masterFile, timestamp)
-                        }
-                        onSaved(result.first, result.second, result.third)
+                        onSaved(withContext(Dispatchers.IO) { processAndSavePhotos(masterFile, timestamp, crops) })
                     }
                 }
 
@@ -732,18 +854,21 @@ class CameraManager(
                     discard(masterFile)
                     val message = exception.localizedMessage ?: "Photo capture failed."
                     _cameraError.value = message
-                    onSaved(null, null, message)
+                    onSaved(message)
                 }
             },
         )
     }
 
-    private fun processAndSaveDualPhotos(
+    /** Returns an error message, or null once every crop is saved. */
+    private fun processAndSavePhotos(
         masterFile: File,
         timestamp: Long,
-    ): Triple<Uri?, Uri?, String?> {
+        crops: List<FrameCrop>,
+    ): String? {
         var decoded: Bitmap? = null
         var upright: Bitmap? = null
+        val saved = mutableListOf<Uri>()
         return try {
             decoded = BitmapFactory.decodeFile(masterFile.absolutePath, BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -764,30 +889,27 @@ class CameraManager(
             val w = upright.width
             val h = upright.height
 
-            fun save(x: Int, y: Int): Uri {
-                val unit = minOf(w / x, h / y)
-                val width = unit * x
-                val height = unit * y
-                val crop = Bitmap.createBitmap(upright, (w - width) / 2, (h - height) / 2, width, height)
-                return try {
-                    saveJpegToMediaStore(crop, "RizzCam_${x}x${y}_$timestamp.jpg", exif).also {
-                        Log.i(TAG, "Saved photo master=${w}x$h crop=$x:$y size=${width}x$height quality=98")
-                    }
+            for (frame in crops) {
+                // Sized for the photo itself, so a sensor that is not exactly 4:3 cannot skew the shape.
+                val scale = maxOf(frame.size.width, frame.size.height)
+                val size = FrameGeometry.cropSize(w.toFloat() / h, frame.format, scale)
+                val (width, height) = FrameGeometry.outputPixels(w, h, size)
+                val center = FrameGeometry.clamp(frame.center, size)
+                val left = (center.x * w - width / 2f).roundToInt().coerceIn(0, w - width)
+                val top = (center.y * h - height / 2f).roundToInt().coerceIn(0, h - height)
+                val crop = Bitmap.createBitmap(upright, left, top, width, height)
+                try {
+                    saved += saveJpegToMediaStore(crop, "RizzCam_${frame.format.fileTag}_$timestamp.jpg", exif)
+                    Log.i(TAG, "Saved photo master=${w}x$h crop=${frame.format.label} at $left,$top size=${width}x$height quality=98")
                 } finally {
                     if (crop !== upright) crop.recycle()
                 }
             }
-            val landscapeUri = save(16, 9)
-            val portraitUri = try {
-                save(9, 16)
-            } catch (e: Exception) {
-                context.contentResolver.delete(landscapeUri, null, null)
-                throw e
-            }
-            Triple(landscapeUri, portraitUri, null)
+            null
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to crop/save dual photos", e)
-            Triple(null, null, e.localizedMessage ?: "Failed to save photos.")
+            Log.e(TAG, "Failed to crop/save photos", e)
+            saved.forEach { context.contentResolver.delete(it, null, null) }
+            e.localizedMessage ?: "Failed to save photos."
         } finally {
             upright?.recycle()
             if (decoded !== upright) decoded?.recycle()
@@ -874,22 +996,25 @@ class CameraManager(
     }
 
     /**
-     * Starts recording the 4:3 master MP4 into `context.cacheDir`.
+     * Starts recording the master MP4 into [CaptureFiles]. [onProgress] receives the device clock
+     * ([SystemClock.elapsedRealtimeNanos]) with the duration written so far. Returns whether it started.
      */
-    fun startRecording(onFinalized: (File?) -> Unit) {
+    fun startRecording(
+        onProgress: (clockNs: Long, recordedNs: Long) -> Unit = { _, _ -> },
+        onFinalized: (File?) -> Unit,
+    ): Boolean {
         if (_isRecording.value || activeRecording != null) {
-            return
+            return false
         }
         val capture = videoCapture
         if (capture == null) {
             _cameraError.value = "Camera is not ready for recording."
-            onFinalized(null)
-            return
+            return false
         }
 
         val tempFile = File(
-            captureDirectory,
-            "master_4x3_${System.currentTimeMillis()}.mp4",
+            CaptureFiles.directory(context),
+            "master_${System.currentTimeMillis()}.mp4",
         )
         val outputOptions = FileOutputOptions.Builder(tempFile).build()
 
@@ -906,6 +1031,7 @@ class CameraManager(
         }
 
         _isRecording.value = true
+        stopClockNs = 0L
         activeRecording = pendingRecording.start(ContextCompat.getMainExecutor(context)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
@@ -915,17 +1041,23 @@ class CameraManager(
                 }
 
                 is VideoRecordEvent.Status -> {
-                    _recordingDurationSeconds.value = event.recordingStats.recordedDurationNanos / 1_000_000_000L
+                    val recordedNs = event.recordingStats.recordedDurationNanos
+                    onProgress(SystemClock.elapsedRealtimeNanos(), recordedNs)
+                    _recordingDurationSeconds.value = recordedNs / 1_000_000_000L
                 }
 
                 is VideoRecordEvent.Finalize -> {
                     _recordingDurationSeconds.value = 0L
                     _isRecording.value = false
                     activeRecording = null
+                    // Encoders can run seconds behind, but nothing filmed after the stop is in the file, so
+                    // this pairs the clock with the duration more precisely than any status update.
+                    if (stopClockNs != 0L) onProgress(stopClockNs, event.recordingStats.recordedDurationNanos)
 
                     if (!scope.isActive) {
                         discard(tempFile)
-                    } else if (!event.hasError()) {
+                    } else if (!event.hasError() || (event.error in PLAYABLE_ERRORS && tempFile.length() > 0L)) {
+                        // Leaving the app or filling the storage ends the recording but the file is intact.
                         onFinalized(tempFile)
                     } else {
                         Log.e(
@@ -941,20 +1073,23 @@ class CameraManager(
                 }
             }
         }
+        return true
     }
 
     /**
      * Stops the active recording if one is in progress.
      */
     fun stopRecording() {
-        activeRecording?.stop()
+        val recording = activeRecording ?: return
+        if (stopClockNs == 0L) stopClockNs = SystemClock.elapsedRealtimeNanos()
+        recording.stop()
     }
 
     /**
      * Toggles between back and front lenses when not recording.
      */
     fun toggleCamera(
-        previewView: PreviewView,
+        surfaceProvider: Preview.SurfaceProvider,
         lifecycleOwner: LifecycleOwner,
     ) {
         if (_isRecording.value) {
@@ -969,7 +1104,7 @@ class CameraManager(
         publish(cache[_lensFacing.value])
         refreshProbe = true
         _exposureIndex.value = 0
-        bindCamera(previewView, lifecycleOwner)
+        bindCamera(surfaceProvider, lifecycleOwner)
     }
 
     /**
@@ -999,5 +1134,14 @@ class CameraManager(
 
     companion object {
         private const val TAG = "CameraManager"
+        private const val ASPECT_4_3_UPRIGHT = 3f / 4f
+        private const val ASPECT_16_9_UPRIGHT = 9f / 16f
+        private val PLAYABLE_ERRORS = setOf(
+            VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE,
+            VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE,
+            VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED,
+        )
+
+        private fun Size.isWide() = width * 9 == height * 16
     }
 }

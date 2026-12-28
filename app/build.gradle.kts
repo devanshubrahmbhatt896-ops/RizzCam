@@ -60,4 +60,6 @@ dependencies {
     implementation(libs.androidx.media3.common)
 
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
 }
