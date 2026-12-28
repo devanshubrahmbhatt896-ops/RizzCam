@@ -42,6 +42,7 @@ object GalleryFilmEditor {
 
     /**
      * Renders a fast preview bitmap capped around [PREVIEW_MAX_EDGE] px on the long edge.
+     * Pass the same [timestampMs] to [exportToMediaStore] so the saved copy matches the preview.
      */
     suspend fun renderPreview(
         context: Context,
@@ -51,8 +52,8 @@ object GalleryFilmEditor {
         cropToProfile: Boolean,
         dateStampEnabled: Boolean,
         lightLeakEnabled: Boolean,
+        timestampMs: Long,
         dateStampFormat: DateStampFormat = DateStampFormat.YY_MM_DD,
-        seed: Long = 101L,
     ): Bitmap? = withContext(Dispatchers.IO) {
         val startNs = System.nanoTime()
         var decoded: Bitmap? = null
@@ -94,7 +95,7 @@ object GalleryFilmEditor {
                 dateStampEnabled = dateStampEnabled,
                 lightLeakEnabled = lightLeakEnabled,
                 dateStampFormat = dateStampFormat,
-                seed = seed,
+                timestampMs = timestampMs,
             )
             cropped = null
 
@@ -119,6 +120,7 @@ object GalleryFilmEditor {
 
     /**
      * Exports a non-destructive full-resolution JPEG copy to `Pictures/RizzCam` at 98% quality.
+     * [timestampMs] is drawn as the date stamp and seeds the light leak and grain.
      */
     suspend fun exportToMediaStore(
         context: Context,
@@ -128,8 +130,8 @@ object GalleryFilmEditor {
         cropToProfile: Boolean,
         dateStampEnabled: Boolean,
         lightLeakEnabled: Boolean,
+        timestampMs: Long,
         dateStampFormat: DateStampFormat = DateStampFormat.YY_MM_DD,
-        seed: Long = System.currentTimeMillis(),
     ): Pair<Uri?, String?> = withContext(Dispatchers.IO) {
         val startNs = System.nanoTime()
         val timestamp = System.currentTimeMillis()
@@ -176,7 +178,7 @@ object GalleryFilmEditor {
                 dateStampEnabled = dateStampEnabled,
                 lightLeakEnabled = lightLeakEnabled,
                 dateStampFormat = dateStampFormat,
-                seed = seed,
+                timestampMs = timestampMs,
             )
             cropped = null
 
@@ -220,12 +222,12 @@ object GalleryFilmEditor {
         dateStampEnabled: Boolean,
         lightLeakEnabled: Boolean,
         dateStampFormat: DateStampFormat,
-        seed: Long,
+        timestampMs: Long,
     ): Bitmap {
         var working = FilmImageProcessor.processBitmap(
             source = source,
             params = params,
-            seed = (seed % 1000L).toFloat() * 0.17f,
+            seed = (timestampMs % 1000L).toFloat() * 0.17f,
         )
         if (!source.isRecycled && source !== working) {
             source.recycle()
@@ -233,12 +235,12 @@ object GalleryFilmEditor {
 
         if (lightLeakEnabled) {
             working = withContext(Dispatchers.Default) {
-                AnalogOverlayRenderer.applyLightLeak(working, seed)
+                AnalogOverlayRenderer.applyLightLeak(working, timestampMs)
             }
         }
         if (dateStampEnabled) {
             working = withContext(Dispatchers.Default) {
-                AnalogOverlayRenderer.applyDateStamp(working, dateStampFormat, seed)
+                AnalogOverlayRenderer.applyDateStamp(working, dateStampFormat, timestampMs)
             }
         }
         if (profile.frameOverlayAsset == "pola_classic") {
